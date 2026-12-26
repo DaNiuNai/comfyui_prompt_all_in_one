@@ -36,6 +36,7 @@
   },
   "editor": {
     "rawPrompt": "Prompt text",
+    "translateAll": "Translate all tags",
     "placeholder": "Enter comma-separated prompt tags",
     "addPlaceholder": "Separate tags with commas or new lines",
     "batchTools": "Batch tools",

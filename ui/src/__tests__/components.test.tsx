@@ -143,6 +143,29 @@ describe('TagEditor', () => {
     expect(screen.getByText('models.found')).toBeInTheDocument()
   })
 
+  it('translates all tags without changing the current selection', () => {
+    const { document, props } = renderEditor()
+    const [first, second] = screen.getAllByLabelText('common.select')
+    fireEvent.click(second)
+    fireEvent.click(screen.getByRole('button', { name: 'editor.translateAll' }))
+
+    expect(props.onTranslate).toHaveBeenCalledTimes(1)
+    expect(props.onTranslate).toHaveBeenCalledWith(
+      document.tags.map((tag) => tag.id)
+    )
+    expect(first).toHaveAttribute('aria-pressed', 'false')
+    expect(second).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('disables translate all when empty or translating', () => {
+    const { rerender, props } = renderEditor({ busy: true })
+    expect(screen.getByLabelText('editor.translateAll')).toBeDisabled()
+    rerender(
+      <TagEditor {...props} busy={false} document={documentFromPrompt('')} />
+    )
+    expect(screen.getByLabelText('editor.translateAll')).toBeDisabled()
+  })
+
   it('translates exactly the selected tags', () => {
     const document = documentFromPrompt('first, second')
     const onTranslate = jest.fn().mockResolvedValue(undefined)

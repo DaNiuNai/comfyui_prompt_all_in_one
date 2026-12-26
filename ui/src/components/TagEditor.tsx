@@ -356,6 +356,10 @@ export function TagEditor({
     previousTags.current = tags
   }, [document.tags])
 
+  const tagIds = useMemo(
+    () => document.tags.map((tag) => tag.id),
+    [document.tags]
+  )
   const prompt = useMemo(
     () => serializeDocument(document, settings),
     [document, settings]
@@ -382,7 +386,7 @@ export function TagEditor({
   }, [contextMenu])
 
   useEffect(() => {
-    const ids = new Set(document.tags.map((tag) => tag.id))
+    const ids = new Set(tagIds)
     setSelected((current) =>
       [...current].some((id) => !ids.has(id))
         ? new Set([...current].filter((id) => ids.has(id)))
@@ -391,7 +395,7 @@ export function TagEditor({
     if (lastSelected && !ids.has(lastSelected)) setLastSelected(null)
     if (contextMenu && !ids.has(contextMenu.id)) setContextMenu(null)
     if (editingId && !ids.has(editingId)) setEditingId(null)
-  }, [document.tags, editingId, lastSelected, contextMenu])
+  }, [tagIds, editingId, lastSelected, contextMenu])
 
   useEffect(() => {
     if (!contextMenu) return
@@ -563,7 +567,7 @@ export function TagEditor({
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
       event.preventDefault()
-      setSelected(new Set(document.tags.map((tag) => tag.id)))
+      setSelected(new Set(tagIds))
     }
     if (event.key === 'Escape') {
       if (contextMenu) setContextMenu(null)
@@ -671,6 +675,14 @@ export function TagEditor({
             <span>{t('editor.rawPrompt')}</span>
           </button>
           <button
+            title={t('editor.translateAll')}
+            aria-label={t('editor.translateAll')}
+            disabled={busy || (!tagIds.length && !rawPrompt.trim())}
+            onClick={() => void onTranslate(tagIds)}
+          >
+            <Languages />
+          </button>
+          <button
             title={t('common.format')}
             aria-label={t('common.format')}
             disabled={!document.tags.length}
@@ -727,11 +739,7 @@ export function TagEditor({
           aria-pressed={allSelected}
           disabled={!document.tags.length}
           onClick={() => {
-            setSelected(
-              allSelected
-                ? new Set()
-                : new Set(document.tags.map((tag) => tag.id))
-            )
+            setSelected(allSelected ? new Set() : new Set(tagIds))
             setLastSelected(null)
           }}
         >
@@ -822,10 +830,7 @@ export function TagEditor({
           }}
           onDragEnd={handleDragEnd}
         >
-          <SortableContext
-            items={document.tags.map((tag) => tag.id)}
-            strategy={rectSortingStrategy}
-          >
+          <SortableContext items={tagIds} strategy={rectSortingStrategy}>
             <div className="paio-tag-list">
               {document.tags.length ? (
                 document.tags.map((tag) => (

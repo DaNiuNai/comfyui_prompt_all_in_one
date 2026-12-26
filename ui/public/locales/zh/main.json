@@ -36,6 +36,7 @@
   },
   "editor": {
     "rawPrompt": "提示词文本",
+    "translateAll": "翻译全部提示词",
     "placeholder": "输入以逗号分隔的提示词",
     "addPlaceholder": "输入标签，用逗号或换行分隔",
     "batchTools": "批量工具",
