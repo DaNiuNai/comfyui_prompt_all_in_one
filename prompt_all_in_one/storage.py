@@ -32,7 +32,7 @@ HOTKEY_ACTIONS = frozenset({"none", "edit", "disable", "extend"})
 DEFAULT_SETTINGS: dict[str, Any] = {
     "schema_version": SCHEMA_VERSION,
     "language": "zh",
-    "translate_provider": "myMemory_free",
+    "translate_provider": "alibaba_free",
     "source_language": "zh_CN",
     "target_language": "en_US",
     "preserve_translation_case": False,

@@ -25,6 +25,14 @@ def test_settings_are_allowlisted_and_persisted(tmp_path: Path) -> None:
         storage.update_settings({"api_key": "must-not-be-a-setting"})
 
 
+def test_default_translation_provider_respects_saved_choice(tmp_path: Path) -> None:
+    storage = UserStorage(tmp_path)
+    assert storage.get_settings()["translate_provider"] == "alibaba_free"
+
+    storage.update_settings({"translate_provider": "myMemory_free"})
+    assert UserStorage(tmp_path).get_settings()["translate_provider"] == "myMemory_free"
+
+
 def test_default_tag_gestures_match_the_panel_defaults(tmp_path: Path) -> None:
     settings = UserStorage(tmp_path).get_settings()
 
