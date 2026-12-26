@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "comfyui_prompt_all_in_one"
-version = "0.0.1"
+version = "1.0.0"
 description = "A bilingual prompt editor with a tag library, history, favorites and translation for ComfyUI"
 authors = [
   {name = "DaNiuNai", email = "you@gmail.com"}

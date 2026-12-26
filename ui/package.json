@@ -1,7 +1,7 @@
 {
   "name": "comfyui_prompt_all_in_one",
   "private": true,
-  "version": "0.0.1",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
