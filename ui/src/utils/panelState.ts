@@ -3,8 +3,8 @@ import { Drawer } from '../types'
 export const PANEL_STATE_KEY = 'comfyui_prompt_all_in_one:panel:v1'
 
 const VIEWPORT_GAP = 16
-const DEFAULT_WIDTH = 900
-const DEFAULT_HEIGHT = 720
+const DEFAULT_WIDTH = 960
+const DEFAULT_HEIGHT = 660
 const MIN_WIDTH = 480
 const MIN_HEIGHT = 360
 
@@ -29,10 +29,7 @@ function boolean(value: unknown, fallback: boolean): boolean {
 }
 
 function drawer(value: unknown): Drawer | null {
-  return value === 'history' ||
-    value === 'favorites' ||
-    value === 'ai' ||
-    value === 'settings'
+  return value === 'history' || value === 'favorites' || value === 'settings'
     ? value
     : null
 }
@@ -53,7 +50,10 @@ export function defaultPanelState(
     version: 1,
     visible: false,
     x: Math.max(VIEWPORT_GAP, viewportWidth - width - 24),
-    y: Math.min(72, Math.max(VIEWPORT_GAP, viewportHeight - height)),
+    y: Math.min(
+      72,
+      Math.max(VIEWPORT_GAP, viewportHeight - height - VIEWPORT_GAP)
+    ),
     width,
     height,
     rawExpanded: false,
@@ -88,12 +88,12 @@ export function clampPanelState(
 export function loadPanelState(
   viewportWidth: number,
   viewportHeight: number,
-  storage: Pick<Storage, 'getItem'> = localStorage
+  storage?: Pick<Storage, 'getItem'>
 ): PanelState {
   const defaults = defaultPanelState(viewportWidth, viewportHeight)
   try {
     const value = JSON.parse(
-      storage.getItem(PANEL_STATE_KEY) ?? 'null'
+      (storage ?? localStorage).getItem(PANEL_STATE_KEY) ?? 'null'
     ) as Partial<PanelState> | null
     if (!value || value.version !== 1) return defaults
     return clampPanelState(
@@ -121,10 +121,11 @@ export function loadPanelState(
 
 export function savePanelState(
   state: PanelState,
-  storage: Pick<Storage, 'setItem'> = localStorage
+  storage?: Pick<Storage, 'setItem'>
 ): void {
   try {
-    storage.setItem(PANEL_STATE_KEY, JSON.stringify(state))
+    const target = storage ?? localStorage
+    target.setItem(PANEL_STATE_KEY, JSON.stringify(state))
   } catch {
     // The panel remains usable when browser storage is unavailable.
   }

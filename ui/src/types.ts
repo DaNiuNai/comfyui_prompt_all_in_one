@@ -1,6 +1,6 @@
 export type Polarity = 'positive' | 'negative'
 export type CollectionKind = 'history' | 'favorites'
-export type Drawer = 'history' | 'favorites' | 'ai' | 'settings'
+export type Drawer = 'history' | 'favorites' | 'settings'
 export type HotkeyAction = 'none' | 'edit' | 'disable' | 'extend'
 
 export interface HotkeySettings {
@@ -86,6 +86,10 @@ export interface Settings {
   hotkeys: HotkeySettings
 }
 
+export type SettingsUpdate = Partial<Omit<Settings, 'hotkeys'>> & {
+  hotkeys?: Partial<HotkeySettings>
+}
+
 export interface BootstrapData {
   settings: Settings
   credentials: Record<
@@ -101,7 +105,7 @@ export interface BootstrapData {
 export interface ComfyWidget {
   name: string
   value: unknown
-  callback?: (value: unknown) => void
+  callback?: (value: unknown, ...args: unknown[]) => void
 }
 
 export interface PromptNode {

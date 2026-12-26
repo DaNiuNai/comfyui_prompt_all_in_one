@@ -37,6 +37,34 @@ const settings: Settings = {
 }
 
 describe('prompt parsing', () => {
+  it('round-trips custom separators without splitting nested or escaped content', () => {
+    const custom = { ...settings, separator: ' | ' }
+    const text = 'one | (two | three:1.2) | four\\|five\nsix'
+    const doc = documentFromPrompt(text, custom.separator)
+    expect(doc.tags).toHaveLength(4)
+    expect(serializeDocument(doc, custom)).toBe(text)
+  })
+
+  it('keeps the original translation and hidden tags on a partial raw edit', () => {
+    const doc = documentFromPrompt('flower, hidden, sky')
+    doc.tags[0].translation = '花'
+    doc.tags[1].enabled = false
+    const result = reconcilePromptDocument(doc, 'flower, blue', settings, true)
+    expect(result.tags.slice(0, 2)).toEqual(doc.tags.slice(0, 2))
+    expect(serializeDocument(result, settings)).toBe('flower, blue')
+  })
+
+  it('preserves the enabled copy when deduplicating', () => {
+    const doc = documentFromPrompt('red, red')
+    doc.tags[0].enabled = false
+    expect(serializeDocument(formatDocument(doc), settings)).toBe('red')
+  })
+
+  it('adjusts LoRA weights in place and supports negative weights', () => {
+    expect(adjustWeight('<lora:model:0.85>', 0.1)).toBe('<lora:model:0.95>')
+    expect(adjustWeight('(red: -0.3)', -0.1)).toBe('(red:-0.4)')
+  })
+
   it('detects Chinese text for automatic translation', () => {
     expect(containsChineseText('女孩')).toBe(true)
     expect(containsChineseText('1男孩')).toBe(true)
@@ -212,6 +240,19 @@ describe('model reference detection', () => {
   }
 
   it('finds installed LoRAs by basename without extension', () => {
+    expect(modelReferenceState('<lora:styles\\Cinematic:0.8>', models)).toBe(
+      'found'
+    )
+    expect(modelReferenceState('(embedding:EasyNegative:1.3)', models)).toBe(
+      'found'
+    )
+    expect(modelReferenceState('checkpoint:sdxl\\base', models)).toBe('found')
+    expect(
+      modelReferenceState('embedding:中文 文件', {
+        ...models,
+        embeddings: ['中文 文件.pt']
+      })
+    ).toBe('found')
     expect(modelReferenceState('<lora:Cinematic:0.8>', models)).toBe('found')
   })
 

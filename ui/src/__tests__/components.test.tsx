@@ -49,6 +49,7 @@ function renderEditor(
     onRawExpandedChange: jest.fn(),
     onChange: jest.fn(),
     onCommit: jest.fn(),
+    onCopy: jest.fn().mockResolvedValue(undefined),
     onTranslate: jest.fn().mockResolvedValue(undefined),
     onFavorite: jest.fn().mockResolvedValue(undefined),
     ...overrides
@@ -57,6 +58,66 @@ function renderEditor(
 }
 
 describe('TagEditor', () => {
+  it('copies selection with line breaks without enabling disabled tags', () => {
+    const document = documentFromPrompt('first\nsecond, third')
+    document.tags[2].enabled = false
+    const { props } = renderEditor({ document })
+    const checkboxes = screen.getAllByLabelText('common.select')
+    fireEvent.click(checkboxes[0])
+    fireEvent.click(checkboxes[2])
+    fireEvent.click(
+      within(screen.getByLabelText('editor.batchTools')).getByLabelText(
+        'common.copy'
+      )
+    )
+    expect(props.onCopy).toHaveBeenCalledWith('first\nthird')
+    expect(document.tags[2].enabled).toBe(false)
+  })
+
+  it('toggles individual checkboxes and extends the selection with Shift', () => {
+    renderEditor({ document: documentFromPrompt('first, second, third') })
+    const [first, second, third] = screen.getAllByLabelText('common.select')
+    fireEvent.click(first)
+    fireEvent.click(second)
+    expect(first).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(second)
+    expect(second).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(third, { shiftKey: true })
+    expect(screen.getByText('editor.selectedCount:3')).toBeVisible()
+    fireEvent.keyDown(third, { key: 'Escape' })
+    expect(screen.getByText('common.selectAll')).toBeVisible()
+  })
+
+  it('does not submit Chinese IME candidates or apply a cancelled inline edit', () => {
+    const { props } = renderEditor()
+    const add = screen.getByPlaceholderText('editor.addPlaceholder')
+    fireEvent.change(add, { target: { value: '女孩' } })
+    fireEvent.keyDown(add, { key: 'Enter', isComposing: true })
+    expect(props.onTranslate).not.toHaveBeenCalled()
+    fireEvent.contextMenu(screen.getByText('first'), {
+      clientX: 80,
+      clientY: 80
+    })
+    fireEvent.click(within(screen.getByRole('menu')).getByText('common.edit'))
+    const input = screen.getByDisplayValue('first')
+    fireEvent.change(input, { target: { value: '新' } })
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    expect(input).toHaveFocus()
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.getByText('first')).toBeVisible()
+    expect(props.onChange).not.toHaveBeenCalled()
+    expect(props.onCommit).not.toHaveBeenCalled()
+  })
+
+  it('opens a menu from the permanent button and dismisses it using Escape', () => {
+    renderEditor()
+    fireEvent.click(screen.getAllByLabelText('common.more')[0])
+    const menu = screen.getByRole('menu')
+    expect(menu).toHaveFocus()
+    fireEvent.keyDown(menu, { key: 'Escape' })
+    expect(menu).not.toBeInTheDocument()
+  })
+
   it('applies a batch disable operation to selected tags', () => {
     const document = documentFromPrompt('masterpiece, <lora:Cinematic:0.8>')
     const onChange = jest.fn()
@@ -261,6 +322,31 @@ describe('TagEditor', () => {
 })
 
 describe('GroupLibrary', () => {
+  it('finds words outside the active group and clears search without changing the category', () => {
+    render(
+      <GroupLibrary
+        categories={[
+          { name: '人物', groups: [{ name: '对象', tags: { girl: '女孩' } }] },
+          {
+            name: '服饰',
+            groups: [{ name: '上衣', tags: { red_dress: '红裙子' } }]
+          }
+        ]}
+        colors={{}}
+        activeGroup={{ categoryIndex: 100 }}
+        selectedTexts={new Set()}
+        onToggle={jest.fn()}
+        onActiveChange={jest.fn()}
+      />
+    )
+    const input = screen.getByPlaceholderText('library.search')
+    expect(screen.getByText('girl')).toBeVisible()
+    fireEvent.change(input, { target: { value: 'red dress' } })
+    expect(screen.getByText('红裙子')).toBeVisible()
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.getByText('girl')).toBeVisible()
+  })
+
   it('skips wrap entries and falls back to the first selectable group', () => {
     const onActiveChange = jest.fn()
     render(
@@ -340,13 +426,6 @@ describe('SettingsPanel', () => {
         busy={false}
         onSaveSettings={onSaveSettings}
         onSaveCredentials={jest.fn().mockResolvedValue(undefined)}
-        onImport={jest.fn().mockResolvedValue({
-          accepted: 0,
-          skipped: 0,
-          invalid: 0,
-          settings: 0
-        })}
-        onReload={jest.fn().mockResolvedValue(undefined)}
       />
     )
 
@@ -378,13 +457,6 @@ describe('SettingsPanel', () => {
         busy={false}
         onSaveSettings={onSaveSettings}
         onSaveCredentials={jest.fn().mockResolvedValue(undefined)}
-        onImport={jest.fn().mockResolvedValue({
-          accepted: 0,
-          skipped: 0,
-          invalid: 0,
-          settings: 0
-        })}
-        onReload={jest.fn().mockResolvedValue(undefined)}
       />
     )
 

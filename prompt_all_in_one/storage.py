@@ -133,7 +133,7 @@ class UserStorage:
         if not isinstance(stored, dict):
             stored = {}
         selected = {key: value for key, value in stored.items() if key in ALLOWED_SETTINGS}
-        settings = DEFAULT_SETTINGS | selected
+        settings = deepcopy(DEFAULT_SETTINGS) | selected
         settings["hotkeys"] = normalize_hotkeys(selected.get("hotkeys"))
         return settings
 
@@ -146,16 +146,16 @@ class UserStorage:
         for key in boolean_settings:
             if key in updates and not isinstance(updates[key], bool):
                 raise StorageError(f"{key} must be a boolean")
-        if "hotkeys" in updates:
-            current_hotkeys = self.get_settings()["hotkeys"]
-            incoming = updates["hotkeys"]
-            if not isinstance(incoming, dict):
-                raise StorageError("hotkeys must be an object")
-            updates["hotkeys"] = normalize_hotkeys(current_hotkeys | incoming)
-        settings = self.get_settings() | deepcopy(updates)
-        settings["schema_version"] = SCHEMA_VERSION
-        self._write("settings", settings)
-        return settings
+        with self._lock:
+            settings = self.get_settings()
+            if "hotkeys" in updates:
+                incoming = updates["hotkeys"]
+                if not isinstance(incoming, dict):
+                    raise StorageError("hotkeys must be an object")
+                updates["hotkeys"] = normalize_hotkeys(settings["hotkeys"] | incoming)
+            settings.update(updates)
+            self._write("settings", settings)
+            return settings
 
     def get_credentials(self) -> dict[str, dict[str, str]]:
         credentials = self._read("credentials", {})
@@ -168,14 +168,16 @@ class UserStorage:
         }
 
     def set_credentials(self, provider: str, config: dict[str, str]) -> None:
-        credentials = self.get_credentials()
-        credentials[provider] = config
-        self._write("credentials", credentials)
+        with self._lock:
+            credentials = self.get_credentials()
+            credentials[provider] = config
+            self._write("credentials", credentials)
 
     def delete_credentials(self, provider: str) -> None:
-        credentials = self.get_credentials()
-        credentials.pop(provider, None)
-        self._write("credentials", credentials)
+        with self._lock:
+            credentials = self.get_credentials()
+            credentials.pop(provider, None)
+            self._write("credentials", credentials)
 
     @staticmethod
     def mask_credentials(config: dict[str, str]) -> dict[str, str]:
@@ -183,10 +185,10 @@ class UserStorage:
         for key, value in config.items():
             if not value:
                 masked[key] = ""
-            elif key in {"api_base", "model", "region", "host"}:
+            elif key == "region":
                 masked[key] = value
             else:
-                visible = value[:6]
+                visible = value[:6] if len(value) > 10 else ""
                 masked[key] = visible + "*" * max(4, len(value) - len(visible))
         return masked
 
@@ -221,28 +223,29 @@ class UserStorage:
         prompt = prompt.strip()
         if not prompt:
             raise StorageError("Prompt cannot be empty")
-        records = self.list_records(kind, polarity)
-        if kind == "history" and records and records[-1].get("prompt") == prompt:
-            return records[-1]
-        if import_key:
-            existing = next((item for item in records if item.get("import_key") == import_key), None)
-            if existing:
-                return existing
-        record = PromptRecord(
-            id=str(uuid.uuid4()),
-            polarity=polarity,
-            name=name.strip()[:200],
-            prompt=prompt,
-            tags=[str(tag) for tag in tags if str(tag).strip()],
-            created_at=created_at or int(time.time() * 1000),
-            source=source,
-            import_key=import_key,
-        ).to_dict()
-        records.append(record)
-        limit = MAX_HISTORY if kind == "history" else MAX_FAVORITES
-        records = records[-limit:]
-        self._write(self._collection_name(kind, polarity), records)
-        return record
+        with self._lock:
+            records = self.list_records(kind, polarity)
+            if kind == "history" and records and records[-1].get("prompt") == prompt:
+                return records[-1]
+            if import_key:
+                existing = next((item for item in records if item.get("import_key") == import_key), None)
+                if existing:
+                    return existing
+            record = PromptRecord(
+                id=str(uuid.uuid4()),
+                polarity=polarity,
+                name=name.strip()[:200],
+                prompt=prompt,
+                tags=[str(tag) for tag in tags if str(tag).strip()],
+                created_at=created_at or int(time.time() * 1000),
+                source=source,
+                import_key=import_key,
+            ).to_dict()
+            records.append(record)
+            limit = MAX_HISTORY if kind == "history" else MAX_FAVORITES
+            records = records[-limit:]
+            self._write(self._collection_name(kind, polarity), records)
+            return record
 
     def update_record(
         self,
@@ -251,27 +254,29 @@ class UserStorage:
         record_id: str,
         updates: dict[str, Any],
     ) -> dict[str, Any] | None:
-        records = self.list_records(kind, polarity)
-        for record in records:
-            if record.get("id") != record_id:
-                continue
-            if "name" in updates:
-                record["name"] = str(updates["name"]).strip()[:200]
-            if "prompt" in updates and str(updates["prompt"]).strip():
-                record["prompt"] = str(updates["prompt"]).strip()
-            if "tags" in updates and isinstance(updates["tags"], list):
-                record["tags"] = [str(tag) for tag in updates["tags"]]
-            self._write(self._collection_name(kind, polarity), records)
-            return record
-        return None
+        with self._lock:
+            records = self.list_records(kind, polarity)
+            for record in records:
+                if record.get("id") != record_id:
+                    continue
+                if "name" in updates:
+                    record["name"] = str(updates["name"]).strip()[:200]
+                if "prompt" in updates and str(updates["prompt"]).strip():
+                    record["prompt"] = str(updates["prompt"]).strip()
+                if "tags" in updates and isinstance(updates["tags"], list):
+                    record["tags"] = [str(tag) for tag in updates["tags"]]
+                self._write(self._collection_name(kind, polarity), records)
+                return record
+            return None
 
     def delete_record(self, kind: CollectionKind, polarity: Polarity, record_id: str) -> bool:
-        records = self.list_records(kind, polarity)
-        filtered = [item for item in records if item.get("id") != record_id]
-        if len(filtered) == len(records):
-            return False
-        self._write(self._collection_name(kind, polarity), filtered)
-        return True
+        with self._lock:
+            records = self.list_records(kind, polarity)
+            filtered = [item for item in records if item.get("id") != record_id]
+            if len(filtered) == len(records):
+                return False
+            self._write(self._collection_name(kind, polarity), filtered)
+            return True
 
     def clear_records(self, kind: CollectionKind, polarity: Polarity) -> None:
         self._write(self._collection_name(kind, polarity), [])

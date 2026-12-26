@@ -1,14 +1,13 @@
-import { ChangeEvent, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { HotkeyAction, HotkeySettings, Provider, Settings } from '../types'
-
-interface ImportSummary {
-  accepted: number
-  skipped: number
-  invalid: number
-  settings: number
-}
+import {
+  HotkeyAction,
+  HotkeySettings,
+  Provider,
+  Settings,
+  SettingsUpdate
+} from '../types'
 
 interface Props {
   settings: Settings
@@ -18,16 +17,11 @@ interface Props {
     { configured: boolean; values: Record<string, string> }
   >
   busy: boolean
-  onSaveSettings: (settings: Partial<Settings>) => Promise<void>
+  onSaveSettings: (settings: SettingsUpdate) => Promise<void>
   onSaveCredentials: (
     provider: string,
     config: Record<string, string>
-  ) => Promise<void>
-  onImport: (
-    files: File[],
-    mode: 'preview' | 'commit'
-  ) => Promise<ImportSummary>
-  onReload: () => Promise<void>
+  ) => Promise<boolean>
 }
 
 export function SettingsPanel({
@@ -36,22 +30,12 @@ export function SettingsPanel({
   credentials,
   busy,
   onSaveSettings,
-  onSaveCredentials,
-  onImport,
-  onReload
+  onSaveCredentials
 }: Props) {
   const { t } = useTranslation()
-  const [providerKey, setProviderKey] = useState(settings.translate_provider)
+  const providerKey = settings.translate_provider
   const provider = providers.find((item) => item.key === providerKey)
   const [serviceValues, setServiceValues] = useState<Record<string, string>>({})
-  const [aiValues, setAiValues] = useState<Record<string, string>>({
-    api_base:
-      credentials.openai_ai?.values.api_base || 'https://api.openai.com/v1',
-    model: credentials.openai_ai?.values.model || 'gpt-4o-mini',
-    api_key: ''
-  })
-  const [files, setFiles] = useState<File[]>([])
-  const [summary, setSummary] = useState<ImportSummary | null>(null)
   const [blacklist, setBlacklist] = useState(settings.blacklist.join('\n'))
 
   const configured = credentials[providerKey]?.configured
@@ -72,7 +56,6 @@ export function SettingsPanel({
   const chooseProvider = async (value: string) => {
     const nextProvider = providers.find((item) => item.key === value)
     const languages = nextProvider?.languages ?? []
-    setProviderKey(value)
     setServiceValues({})
     await onSaveSettings({
       translate_provider: value,
@@ -92,18 +75,9 @@ export function SettingsPanel({
   const fieldValue = (key: string) =>
     serviceValues[key] ?? providerDefaults[key] ?? ''
 
-  const handleFolder = (event: ChangeEvent<HTMLInputElement>) => {
-    setFiles(
-      Array.from(event.target.files ?? []).filter((file) =>
-        file.name.endsWith('.json')
-      )
-    )
-    setSummary(null)
-  }
-
   const saveHotkey = (key: keyof HotkeySettings, value: HotkeyAction) =>
     onSaveSettings({
-      hotkeys: { ...settings.hotkeys, [key]: value }
+      hotkeys: { [key]: value }
     })
 
   const gestureOptions: HotkeyAction[] = ['none', 'edit', 'disable', 'extend']
@@ -128,10 +102,17 @@ export function SettingsPanel({
       <label className="paio-field">
         <span>{t('settings.separator')}</span>
         <input
-          value={settings.separator}
-          onChange={(event) =>
-            void onSaveSettings({ separator: event.target.value })
-          }
+          defaultValue={settings.separator}
+          onBlur={(event) => {
+            const separator = event.target.value || ', '
+            event.target.value = separator
+            if (separator !== settings.separator)
+              void onSaveSettings({ separator })
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing)
+              event.currentTarget.blur()
+          }}
         />
       </label>
       <div className="paio-check-row">
@@ -162,14 +143,14 @@ export function SettingsPanel({
           rows={4}
           value={blacklist}
           onChange={(event) => setBlacklist(event.target.value)}
-          onBlur={() =>
-            void onSaveSettings({
-              blacklist: blacklist
-                .split(/[\n,]/)
-                .map((item) => item.trim())
-                .filter(Boolean)
-            })
-          }
+          onBlur={() => {
+            const items = blacklist
+              .split(/[\n,，]/)
+              .map((item) => item.trim())
+              .filter(Boolean)
+            if (items.join('\n') !== settings.blacklist.join('\n'))
+              void onSaveSettings({ blacklist: items })
+          }}
         />
       </label>
 
@@ -198,7 +179,11 @@ export function SettingsPanel({
                 )
                 .map((action) => (
                   <option key={action} value={action}>
-                    {t(`settings.gesture.action.${action}`)}
+                    {t(
+                      key === 'hover' && action === 'extend'
+                        ? 'settings.gesture.quick'
+                        : `settings.gesture.action.${action}`
+                    )}
                   </option>
                 ))}
             </select>
@@ -210,9 +195,15 @@ export function SettingsPanel({
       <label className="paio-field">
         <span>{t('settings.provider')}</span>
         <select
-          value={providerKey}
+          disabled={busy}
+          value={provider?.key ?? ''}
           onChange={(event) => void chooseProvider(event.target.value)}
         >
+          {!provider && (
+            <option value="" disabled>
+              {t('settings.chooseProvider')}
+            </option>
+          )}
           {providers.map((item) => (
             <option key={item.key} value={item.key}>
               {item.name}
@@ -281,19 +272,43 @@ export function SettingsPanel({
       {provider?.config.map((field) => (
         <label className="paio-field" key={field.key}>
           <span>{field.name}</span>
-          <input
-            type={field.privacy ? 'password' : 'text'}
-            value={fieldValue(field.key)}
-            placeholder={
-              field.privacy && configured ? t('settings.secretConfigured') : ''
-            }
-            onChange={(event) =>
-              setServiceValues((current) => ({
-                ...current,
-                [field.key]: event.target.value
-              }))
-            }
-          />
+          {field.type === 'select' && field.options.length ? (
+            <select
+              value={fieldValue(field.key)}
+              onChange={(event) =>
+                setServiceValues({
+                  ...serviceValues,
+                  [field.key]: event.target.value
+                })
+              }
+            >
+              {field.options.map((option) =>
+                typeof option === 'string' ? (
+                  <option key={option}>{option}</option>
+                ) : (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                )
+              )}
+            </select>
+          ) : (
+            <input
+              type={field.privacy ? 'password' : 'text'}
+              value={fieldValue(field.key)}
+              placeholder={
+                field.privacy && configured
+                  ? t('settings.secretConfigured')
+                  : ''
+              }
+              onChange={(event) =>
+                setServiceValues((current) => ({
+                  ...current,
+                  [field.key]: event.target.value
+                }))
+              }
+            />
+          )}
         </label>
       ))}
       {!!provider?.config.length && (
@@ -303,73 +318,13 @@ export function SettingsPanel({
             void onSaveCredentials(providerKey, {
               ...providerDefaults,
               ...serviceValues
+            }).then((saved) => {
+              if (saved) setServiceValues({})
             })
           }
         >
           {t('settings.saveService')}
         </button>
-      )}
-
-      <h3>{t('settings.ai')}</h3>
-      {(['api_base', 'model', 'api_key'] as const).map((key) => (
-        <label className="paio-field" key={key}>
-          <span>{t(`settings.${key}`)}</span>
-          <input
-            type={key === 'api_key' ? 'password' : 'text'}
-            value={aiValues[key] ?? ''}
-            placeholder={
-              key === 'api_key' && credentials.openai_ai?.configured
-                ? t('settings.secretConfigured')
-                : ''
-            }
-            onChange={(event) =>
-              setAiValues((current) => ({
-                ...current,
-                [key]: event.target.value
-              }))
-            }
-          />
-        </label>
-      ))}
-      <button
-        disabled={busy}
-        onClick={() => void onSaveCredentials('openai_ai', aiValues)}
-      >
-        {t('settings.saveService')}
-      </button>
-
-      <h3>{t('settings.importTitle')}</h3>
-      <p className="paio-hint">{t('settings.importHint')}</p>
-      <input
-        type="file"
-        multiple
-        accept="application/json,.json"
-        ref={(element) => element?.setAttribute('webkitdirectory', '')}
-        onChange={handleFolder}
-      />
-      <div className="paio-toolbar">
-        <button
-          disabled={busy || !files.length}
-          onClick={() => void onImport(files, 'preview').then(setSummary)}
-        >
-          {t('settings.previewImport')}
-        </button>
-        <button
-          disabled={busy || !files.length || !summary}
-          onClick={() =>
-            void onImport(files, 'commit').then(async (value) => {
-              setSummary(value)
-              await onReload()
-            })
-          }
-        >
-          {t('settings.commitImport')}
-        </button>
-      </div>
-      {summary && (
-        <p className="paio-import-summary">
-          {t('settings.importSummary', { ...summary })}
-        </p>
       )}
     </section>
   )

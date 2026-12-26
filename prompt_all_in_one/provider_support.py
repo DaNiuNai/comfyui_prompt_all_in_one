@@ -50,7 +50,7 @@ def public_provider_catalog() -> list[dict[str, Any]]:
                 config.append(
                     {
                         "key": field.get("key"),
-                        "name": field.get("name", field.get("key")),
+                        "name": field.get("name") or field.get("title") or field.get("key"),
                         "type": field.get("type", "input"),
                         "default": field.get("default", ""),
                         "privacy": bool(field.get("privacy")),

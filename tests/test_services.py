@@ -52,3 +52,16 @@ def test_translators_success_preserves_batch_order(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(services, "get_provider", lambda provider: _translators_provider())
 
     assert services._translate_sync(["一", "二"], "baidu", "zh_CN", "en_US", {}) == ["translated:一", "translated:二"]
+
+
+def test_translator_uses_saved_bing_region(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = ModuleType("translators")
+    fake.translate_text = lambda text, **kwargs: str(kwargs["if_use_cn_host"])
+    monkeypatch.setitem(sys.modules, "translators", fake)
+    monkeypatch.delenv("translators_default_region", raising=False)
+    assert services._translate_sync(["一"], "bing_free", "zh_CN", "en_US", {"region": "CN"}) == ["True"]
+    assert services._translate_sync(["一"], "bing_free", "zh_CN", "en_US", {"region": "EN"}) == ["False"]
+
+
+def test_removed_service_is_not_selectable() -> None:
+    assert get_provider("openai") is None

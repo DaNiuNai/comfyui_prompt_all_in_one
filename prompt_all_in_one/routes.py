@@ -12,7 +12,7 @@ from .group_tags import load_group_tags
 from .legacy_import import MAX_IMPORT_FILES, MAX_IMPORT_FILE_SIZE, import_legacy, parse_import_file
 from .models import CollectionKind, Polarity
 from .provider_support import public_provider_catalog
-from .services import ServiceError, generate_prompt, translate_texts
+from .services import ServiceError, translate_texts
 from .storage import StorageError, UserStorage
 
 API_PREFIX = "/prompt_all_in_one/v1"
@@ -88,12 +88,14 @@ def register_routes() -> None:
             storage = _storage(request)
             settings = await asyncio.to_thread(storage.get_settings)
             language = settings.get("language", "zh")
+            providers = public_provider_catalog()
+            credentials = await asyncio.to_thread(storage.masked_credentials)
             payload = {
                 "settings": settings,
-                "credentials": await asyncio.to_thread(storage.masked_credentials),
-                "providers": public_provider_catalog(),
-                "group_tags": load_group_tags(language),
-                "models": _model_index(),
+                "credentials": {item["key"]: credentials[item["key"]] for item in providers if item["key"] in credentials},
+                "providers": providers,
+                "group_tags": await asyncio.to_thread(load_group_tags, language),
+                "models": await asyncio.to_thread(_model_index),
                 "collections": {
                     kind: {polarity: await asyncio.to_thread(storage.list_records, kind, polarity) for polarity in ("positive", "negative")}
                     for kind in ("history", "favorites")
@@ -119,7 +121,8 @@ def register_routes() -> None:
     async def update_credentials(request: web.Request) -> web.Response:
         try:
             provider = request.match_info["provider"]
-            if provider not in {item["key"] for item in public_provider_catalog()} | {"openai_ai"}:
+            provider_definition = next((item for item in public_provider_catalog() if item["key"] == provider), None)
+            if not provider_definition:
                 raise StorageError("Unknown service")
             body = await _body(request)
             config = body.get("config")
@@ -129,10 +132,7 @@ def register_routes() -> None:
                 raise StorageError("Service configuration is too large")
             storage = _storage(request)
             existing = storage.get_credentials().get(provider, {})
-            provider_definition = next((item for item in public_provider_catalog() if item["key"] == provider), None)
-            private_keys = {field["key"] for field in (provider_definition or {}).get("config", []) if field.get("privacy")}
-            if provider == "openai_ai":
-                private_keys.add("api_key")
+            private_keys = {field["key"] for field in provider_definition["config"] if field.get("privacy")}
             merged = dict(config)
             for key in private_keys:
                 value = merged.get(key, "")
@@ -236,25 +236,6 @@ def register_routes() -> None:
             return _error(str(exc))
         except asyncio.TimeoutError:
             return _error("Translation timed out", 504)
-        except ServiceError as exc:
-            return _error(str(exc), 502)
-
-    @routes.post(f"{API_PREFIX}/ai/generate")
-    async def ai_generate(request: web.Request) -> web.Response:
-        try:
-            body = await _body(request)
-            messages = body.get("messages")
-            if not isinstance(messages, list):
-                raise StorageError("messages is required")
-            if not 1 <= len(messages) <= 20:
-                raise StorageError("messages must contain between 1 and 20 items")
-            credentials = _storage(request).get_credentials().get("openai_ai", {})
-            content = await generate_prompt(messages, credentials)
-            return _json({"content": content})
-        except StorageError as exc:
-            return _error(str(exc))
-        except asyncio.TimeoutError:
-            return _error("AI request timed out", 504)
         except ServiceError as exc:
             return _error(str(exc), 502)
 

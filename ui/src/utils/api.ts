@@ -5,7 +5,8 @@ import {
   CollectionKind,
   Polarity,
   PromptRecord,
-  Settings
+  Settings,
+  SettingsUpdate
 } from '../types'
 
 const PREFIX = '/prompt_all_in_one/v1'
@@ -48,7 +49,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const promptApi = {
   bootstrap: () => request<BootstrapData>('/bootstrap'),
-  saveSettings: (settings: Partial<Settings>) =>
+  saveSettings: (settings: SettingsUpdate) =>
     request<Settings>('/settings', {
       method: 'PUT',
       body: JSON.stringify({ settings })
@@ -90,21 +91,5 @@ export const promptApi = {
         from_lang: fromLanguage,
         to_lang: toLanguage
       })
-    }),
-  generate: (messages: Array<{ role: string; content: string }>) =>
-    request<{ content: string }>('/ai/generate', {
-      method: 'POST',
-      body: JSON.stringify({ messages })
-    }),
-  importLegacy: (files: File[], mode: 'preview' | 'commit') => {
-    const body = new FormData()
-    body.append('mode', mode)
-    files.forEach((file) => body.append('files', file, file.name))
-    return request<{
-      accepted: number
-      skipped: number
-      invalid: number
-      settings: number
-    }>('/import', { method: 'POST', body })
-  }
+    })
 }

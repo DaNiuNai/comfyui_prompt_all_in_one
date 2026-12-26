@@ -63,7 +63,34 @@ export function FloatingPanel({
         )
       }
     >
-      <section className="paio-window" role="dialog" aria-modal="false">
+      <section
+        className="paio-window"
+        role="dialog"
+        aria-modal="false"
+        onKeyDown={(event) => {
+          if (
+            [
+              'Escape',
+              'ArrowUp',
+              'ArrowDown',
+              'ArrowLeft',
+              'ArrowRight',
+              'Space',
+              'Enter',
+              'Tab'
+            ].includes(event.code) &&
+            event.currentTarget.querySelector('.dragging')
+          )
+            return
+          event.stopPropagation()
+        }}
+        onKeyUp={(event) => event.stopPropagation()}
+        onWheel={(event) => event.stopPropagation()}
+        onContextMenu={(event) => event.stopPropagation()}
+        onCopy={(event) => event.stopPropagation()}
+        onPaste={(event) => event.stopPropagation()}
+        onCut={(event) => event.stopPropagation()}
+      >
         <header className="paio-window-header">
           <div className="paio-window-drag-handle">{title}</div>
           <div className="paio-window-actions">{actions}</div>

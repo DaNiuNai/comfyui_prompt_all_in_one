@@ -1,19 +1,24 @@
 #prompt-all-in-one-root {
-  --paio-bg: var(--comfy-menu-bg, #1b1d20);
-  --paio-panel: color-mix(in srgb, var(--paio-bg) 88%, white 8%);
-  --paio-panel-strong: color-mix(in srgb, var(--paio-bg) 78%, white 12%);
-  --paio-input: color-mix(in srgb, var(--paio-bg) 83%, black 12%);
-  --paio-text: var(--fg-color, #edf0f4);
-  --paio-muted: color-mix(in srgb, var(--paio-text) 58%, transparent);
-  --paio-border: color-mix(in srgb, var(--paio-text) 18%, transparent);
-  --paio-border-strong: color-mix(in srgb, var(--paio-text) 32%, transparent);
-  --paio-accent: var(--primary-color, #60a5fa);
-  --paio-danger: #ef4444;
+  --paio-bg: var(--comfy-menu-bg, #191a1e);
+  --paio-text: var(--fg-color, #ebedf1);
+  --paio-muted: color-mix(in srgb, var(--paio-text) 67%, var(--paio-bg));
+  --paio-border: color-mix(in srgb, var(--paio-text) 13%, var(--paio-bg));
+  --paio-hover: color-mix(in srgb, var(--paio-text) 9%, var(--paio-bg));
+  --paio-panel: color-mix(in srgb, var(--paio-text) 4%, var(--paio-bg));
+  --paio-input: color-mix(in srgb, var(--paio-bg) 93%, black);
+  --paio-accent: color-mix(in srgb, #16b99d 75%, var(--paio-text));
+  --paio-tint: color-mix(in srgb, var(--paio-accent) 12%, var(--paio-bg));
+  --paio-danger: color-mix(in srgb, #f05269 75%, var(--paio-text));
   position: fixed;
   z-index: 1100;
   inset: 0;
   color: var(--paio-text);
-  font-family: Inter, 'Segoe UI', system-ui, sans-serif;
+  font:
+    13px/1.45 Inter,
+    'Segoe UI',
+    'Microsoft YaHei UI',
+    system-ui,
+    sans-serif;
   pointer-events: none;
 }
 
@@ -21,67 +26,87 @@
 #prompt-all-in-one-root *::before,
 #prompt-all-in-one-root *::after {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--paio-border) transparent;
 }
 
-#prompt-all-in-one-root button,
-#prompt-all-in-one-root input,
-#prompt-all-in-one-root textarea,
-#prompt-all-in-one-root select {
+#prompt-all-in-one-root :where(button, input, textarea, select) {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
   color: inherit;
   font: inherit;
 }
 
-#prompt-all-in-one-root button {
-  min-height: 30px;
-  padding: 5px 9px;
-  border: 1px solid var(--paio-border);
-  border-radius: 6px;
-  background: var(--paio-panel);
+#prompt-all-in-one-root :where(button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 7px;
+  cursor: pointer;
+  user-select: none;
+}
+
+#prompt-all-in-one-root :where(svg) {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.8;
+}
+
+#prompt-all-in-one-root :where(button:hover:not(:disabled)) {
+  background: var(--paio-hover);
+  color: var(--paio-text);
+}
+#prompt-all-in-one-root :where(button:disabled) {
+  opacity: 0.46;
+  cursor: default;
+}
+#prompt-all-in-one-root :where(input:not([type='checkbox']), textarea, select) {
+  width: 100%;
+  padding: 7px 9px;
+  background: var(--paio-input);
+  border-color: var(--paio-border);
+  outline: none;
+}
+#prompt-all-in-one-root :where(input, textarea)::placeholder {
+  color: var(--paio-muted);
+}
+#prompt-all-in-one-root
+  :where(button:focus-visible, input:focus, textarea:focus, select:focus) {
+  outline: 2px solid var(--paio-accent);
+  outline-offset: -1px;
+}
+#prompt-all-in-one-root :where(input[type='checkbox']) {
+  accent-color: var(--paio-accent);
+  width: 14px;
+  height: 14px;
   cursor: pointer;
 }
-
-#prompt-all-in-one-root button:hover:not(:disabled),
-#prompt-all-in-one-root button.active {
-  border-color: var(--paio-accent);
-  background: color-mix(in srgb, var(--paio-accent) 16%, var(--paio-panel));
+#prompt-all-in-one-root .danger {
+  color: var(--paio-danger);
 }
-
-#prompt-all-in-one-root button:focus-visible,
-#prompt-all-in-one-root input:focus-visible,
-#prompt-all-in-one-root textarea:focus-visible,
-#prompt-all-in-one-root select:focus-visible,
-#prompt-all-in-one-root [tabindex]:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--paio-accent) 72%, white);
-  outline-offset: 2px;
+#prompt-all-in-one-root .paio-primary,
+#prompt-all-in-one-root .paio-settings > button {
+  background: var(--paio-accent);
+  font-weight: 600;
+  color: #062b26;
 }
-
-#prompt-all-in-one-root button:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
+#prompt-all-in-one-root .paio-primary:hover:not(:disabled),
+#prompt-all-in-one-root .paio-settings > button:hover:not(:disabled) {
+  filter: brightness(1.12);
 }
-
-#prompt-all-in-one-root button.danger {
-  color: #fda4af;
-}
-
-#prompt-all-in-one-root input,
-#prompt-all-in-one-root textarea,
-#prompt-all-in-one-root select {
-  width: 100%;
-  padding: 8px;
-  border: 1px solid var(--paio-border);
-  border-radius: 6px;
-  outline: none;
-  background: var(--paio-input);
-}
-
-#prompt-all-in-one-root textarea {
-  resize: vertical;
-}
-
-.paio-loading,
 .paio-empty {
-  padding: 24px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 20px;
   color: var(--paio-muted);
   text-align: center;
 }

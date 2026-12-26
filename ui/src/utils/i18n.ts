@@ -10,7 +10,7 @@ void i18n
   .init({
     fallbackLng: 'en',
     supportedLngs: ['en', 'zh'],
-    nonExplicitSupportedLngs: true,
+    load: 'languageOnly',
     ns: ['main'],
     defaultNS: 'main',
     detection: {

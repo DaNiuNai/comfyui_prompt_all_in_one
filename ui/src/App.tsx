@@ -1,28 +1,18 @@
 import { app } from '@comfyui/app'
 import {
   BookOpenText,
-  BrainCircuit,
-  ClipboardCopy,
   Clock3,
   Heart,
+  Layers3,
   Library,
+  PanelRight,
   Settings as SettingsIcon,
-  Sparkles,
   X
 } from 'lucide-react'
-import {
-  ButtonHTMLAttributes,
-  ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import './App.css'
-import { AiPanel } from './components/AiPanel'
 import { CollectionPanel } from './components/CollectionPanel'
 import { FloatingPanel } from './components/FloatingPanel'
 import { GroupLibrary } from './components/GroupLibrary'
@@ -32,12 +22,12 @@ import './index.css'
 import {
   BootstrapData,
   CollectionKind,
-  Drawer,
   Polarity,
   PromptDocument,
   PromptNode,
   PromptRecord,
-  Settings
+  Settings,
+  SettingsUpdate
 } from './types'
 import { promptApi } from './utils/api'
 import { isGroupTagGroup } from './utils/groupTags'
@@ -46,38 +36,13 @@ import { PanelState, loadPanelState, savePanelState } from './utils/panelState'
 import {
   createTag,
   documentFromPrompt,
-  formatDocument,
-  isPromptDocument,
+  filterTagsPreservingLineBreaks,
   reconcilePromptDocument,
   replaceTranslatedTags,
-  serializeDocument
+  serializeDocument,
+  serializeSelection,
+  unwrapWeight
 } from './utils/prompt'
-
-interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  label: string
-  active?: boolean
-  children: ReactNode
-}
-
-function IconButton({
-  label,
-  active = false,
-  children,
-  className = '',
-  ...props
-}: IconButtonProps) {
-  return (
-    <button
-      type="button"
-      className={`paio-icon-button ${active ? 'active' : ''} ${className}`}
-      aria-label={label}
-      title={label}
-      {...props}
-    >
-      {children}
-    </button>
-  )
-}
 
 function polarityForNode(node: PromptNode | null): Polarity | null {
   if (node?.type === 'PromptAllInOne_Positive') return 'positive'
@@ -85,44 +50,40 @@ function polarityForNode(node: PromptNode | null): Polarity | null {
   return null
 }
 
-function promptWidgetValue(node: PromptNode | null): string {
-  const value = node?.widgets?.find((widget) => widget.name === 'prompt')?.value
-  return typeof value === 'string' ? value : ''
+function documentForNode(node: PromptNode, settings: Settings) {
+  const widget = node.widgets?.find((item) => item.name === 'prompt')
+  return reconcilePromptDocument(
+    node.properties?.promptAllInOneDocument,
+    typeof widget?.value === 'string' ? widget.value : '',
+    settings
+  )
 }
 
-function documentForNode(
-  node: PromptNode | null,
-  forcePrompt = false
-): PromptDocument {
-  const stored = node?.properties?.promptAllInOneDocument
-  if (!forcePrompt && isPromptDocument(stored)) return stored
-  return documentFromPrompt(promptWidgetValue(node))
-}
-
-function App() {
+function App({ onReady }: { onReady?: () => void }) {
   const { t } = useTranslation()
   const [data, setData] = useState<BootstrapData | null>(null)
   const [node, setNode] = useState<PromptNode | null>(null)
-  const [document, setDocument] = useState<PromptDocument>(() =>
-    documentForNode(null)
-  )
+  const [document, setDocument] = useState(() => documentFromPrompt(''))
   const [panel, setPanel] = useState<PanelState>(() =>
     loadPanelState(window.innerWidth, window.innerHeight)
   )
-  const [busy, setBusy] = useState(false)
+  const [translating, setTranslating] = useState(false)
+  const [savingCredentials, setSavingCredentials] = useState(false)
+  const [note, setNote] = useState('')
+  const noteTimer = useRef<number>()
+  const lastHistory = useRef<Partial<Record<Polarity, string>>>({})
   const [error, setError] = useState('')
+  const [binding, setBinding] = useState(0)
   const documentRef = useRef(document)
   const nodeRef = useRef(node)
-  const dataRef = useRef(data)
+  const settingsRef = useRef<Settings>()
   const panelRef = useRef(panel)
-  const committed = useRef<Map<string | number, string>>(new Map())
+  const saves = useRef(Promise.resolve())
+  const history = useRef(Promise.resolve())
+  const translationRequests = useRef(new Map<string, symbol>())
+  const polarity = polarityForNode(node)
 
-  useEffect(() => {
-    documentRef.current = document
-    nodeRef.current = node
-    dataRef.current = data
-    panelRef.current = panel
-  }, [data, document, node, panel])
+  useEffect(() => () => window.clearTimeout(noteTimer.current), [])
 
   useEffect(() => {
     const timeout = window.setTimeout(() => savePanelState(panel), 120)
@@ -134,198 +95,254 @@ function App() {
     setPanel(next)
   }, [])
 
-  const patchPanel = useCallback((updates: Partial<PanelState>) => {
-    setPanel((current) => {
-      const next = { ...current, ...updates }
-      panelRef.current = next
-      return next
-    })
-  }, [])
+  const patchPanel = useCallback(
+    (updates: Partial<PanelState>) => {
+      updatePanel({ ...panelRef.current, ...updates })
+    },
+    [updatePanel]
+  )
 
   const notify = useCallback(
-    (severity: 'success' | 'info' | 'warn' | 'error', detail: string) => {
+    (severity: 'success' | 'error', detail: string) => {
+      if (severity === 'success') {
+        setNote(detail)
+        window.clearTimeout(noteTimer.current)
+        noteTimer.current = window.setTimeout(() => setNote(''), 2000)
+        return
+      }
       app.extensionManager.toast.add({
         severity,
         summary: t('app.title'),
         detail,
-        life: severity === 'error' ? 6000 : 3000
+        life: 6000
       })
     },
     [t]
   )
 
+  const reportError = useCallback(
+    (reason: unknown) =>
+      notify(
+        'error',
+        reason instanceof Error ? reason.message : String(reason)
+      ),
+    [notify]
+  )
+
+  const showDocument = useCallback((next: PromptDocument) => {
+    documentRef.current = next
+    setDocument(next)
+  }, [])
+
   const reload = useCallback(async () => {
-    setBusy(true)
     setError('')
     try {
       const bootstrap = await promptApi.bootstrap()
       await i18n.changeLanguage(bootstrap.settings.language)
+      settingsRef.current = bootstrap.settings
       setData(bootstrap)
+      if (nodeRef.current)
+        showDocument(documentForNode(nodeRef.current, bootstrap.settings))
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
-    } finally {
-      setBusy(false)
     }
-  }, [])
+  }, [showDocument])
 
   useEffect(() => {
     void reload()
   }, [reload])
 
-  const commitCurrent = useCallback(async () => {
-    const currentNode = nodeRef.current
-    const currentData = dataRef.current
-    const polarity = polarityForNode(currentNode)
-    if (!currentNode || !currentData || !polarity) return
-    const prompt = serializeDocument(documentRef.current, currentData.settings)
-    if (!prompt || committed.current.get(currentNode.id) === prompt) return
-    committed.current.set(currentNode.id, prompt)
-    try {
-      const record = await promptApi.addRecord(
-        'history',
-        polarity,
-        prompt,
-        documentRef.current.tags.map((tag) => tag.text)
-      )
-      setData((current) =>
-        current
-          ? {
-              ...current,
-              collections: {
-                ...current.collections,
-                history: {
-                  ...current.collections.history,
-                  [polarity]: [
-                    ...current.collections.history[polarity].filter(
-                      (item) =>
-                        item.id !== record.id && item.prompt !== record.prompt
-                    ),
-                    record
-                  ].slice(-100)
-                }
+  const commitCurrent = useCallback(() => {
+    const settings = settingsRef.current
+    const side = polarityForNode(nodeRef.current)
+    if (!settings || !side) return
+    const current = documentRef.current
+    const prompt = serializeDocument(current, settings)
+    if (!prompt || lastHistory.current[side] === prompt) return
+    lastHistory.current[side] = prompt
+    history.current = history.current
+      .then(async () => {
+        const record = await promptApi.addRecord(
+          'history',
+          side,
+          prompt,
+          current.tags.map((tag) => tag.text)
+        )
+        setData((prev) => {
+          if (!prev) return prev
+          const records = prev.collections.history
+          if (records[side].some((item) => item.id === record.id)) return prev
+          return {
+            ...prev,
+            collections: {
+              ...prev.collections,
+              history: {
+                ...records,
+                [side]: [...records[side], record].slice(-100)
               }
             }
-          : current
-      )
-    } catch (reason) {
-      notify('error', reason instanceof Error ? reason.message : String(reason))
-    }
-  }, [notify])
+          }
+        })
+      })
+      .catch((reason) => {
+        if (lastHistory.current[side] === prompt)
+          delete lastHistory.current[side]
+        reportError(reason)
+      })
+  }, [reportError])
+
+  const finishEditing = useCallback(() => {
+    const active = window.document.activeElement
+    if (active instanceof HTMLElement && active.closest('.paio-editor'))
+      active.blur()
+    commitCurrent()
+    setNote('')
+    translationRequests.current.clear()
+    setTranslating(false)
+  }, [commitCurrent])
+
+  const close = useCallback(() => {
+    finishEditing()
+    nodeRef.current = null
+    setNode(null)
+    patchPanel({ visible: false })
+  }, [finishEditing, patchPanel])
 
   useEffect(() => {
     const openNode = (event: Event) => {
       const next = (event as CustomEvent<PromptNode>).detail
       if (!next) return
-      const current = nodeRef.current
-      if (current?.id === next.id) {
-        if (panelRef.current.visible) void commitCurrent()
-        patchPanel({ visible: !panelRef.current.visible })
+      if (nodeRef.current === next && panelRef.current.visible) {
+        close()
         return
       }
-      if (current) void commitCurrent()
+      if (nodeRef.current) finishEditing()
+      setBinding((value) => value + 1)
       setNode(next)
       nodeRef.current = next
-      const nextDocument = documentForNode(next)
-      setDocument(nextDocument)
-      documentRef.current = nextDocument
+      const settings = settingsRef.current
+      if (settings) showDocument(documentForNode(next, settings))
       patchPanel({ visible: true })
     }
     const updateNode = (event: Event) => {
-      const next = (event as CustomEvent<PromptNode | null>).detail
-      if (!next || next.id !== nodeRef.current?.id) return
-      const currentData = dataRef.current
-      const nextDocument = currentData
-        ? reconcilePromptDocument(
-            next.properties?.promptAllInOneDocument,
-            promptWidgetValue(next),
-            currentData.settings
-          )
-        : documentForNode(next, true)
+      const next = (event as CustomEvent<PromptNode>).detail
+      const settings = settingsRef.current
+      if (!next || next !== nodeRef.current || !settings) return
+      const nextDocument = documentForNode(next, settings)
+      if (nextDocument === documentRef.current) return
       next.properties = {
-        ...(next.properties ?? {}),
+        ...next.properties,
         promptAllInOneDocument: nextDocument
       }
-      setDocument(nextDocument)
-      documentRef.current = nextDocument
+      showDocument(nextDocument)
     }
     const removeNode = (event: Event) => {
-      const removed = (event as CustomEvent<PromptNode | null>).detail
-      if (removed?.id !== nodeRef.current?.id) return
-      setNode(null)
-      nodeRef.current = null
-      const empty = documentForNode(null)
-      setDocument(empty)
-      documentRef.current = empty
+      if ((event as CustomEvent<PromptNode>).detail === nodeRef.current) close()
     }
     window.addEventListener('paio:open-node', openNode)
     window.addEventListener('paio:node-updated', updateNode)
     window.addEventListener('paio:node-removed', removeNode)
+    onReady?.()
     return () => {
       window.removeEventListener('paio:open-node', openNode)
       window.removeEventListener('paio:node-updated', updateNode)
       window.removeEventListener('paio:node-removed', removeNode)
     }
-  }, [commitCurrent, patchPanel])
+  }, [close, finishEditing, patchPanel, showDocument, onReady])
 
   const updateDocument = useCallback(
     (next: PromptDocument) => {
-      setDocument(next)
-      documentRef.current = next
-      if (!node || !data) return
+      const settings = settingsRef.current
+      if (!node || node !== nodeRef.current || !settings) return
       const graph = app.graph as typeof app.graph & {
         beforeChange?: () => void
         afterChange?: () => void
       }
       graph.beforeChange?.()
-      node.properties = {
-        ...(node.properties ?? {}),
-        promptAllInOneDocument: next
-      }
+      showDocument(next)
+      node.properties = { ...node.properties, promptAllInOneDocument: next }
       const widget = node.widgets?.find((item) => item.name === 'prompt')
-      if (widget) widget.value = serializeDocument(next, data.settings)
+      if (widget) widget.value = serializeDocument(next, settings)
       node.setDirtyCanvas?.(true, true)
-      app.graph.setDirtyCanvas(true, true)
       graph.afterChange?.()
     },
-    [data, node]
+    [node, showDocument]
   )
-
-  const polarity = polarityForNode(node)
 
   const translateTags = async (ids: string[]) => {
     if (!data || !ids.length) return
-    const tags = documentRef.current.tags.filter((tag) => ids.includes(tag.id))
+    if (
+      !data.providers.some(
+        (provider) => provider.key === data.settings.translate_provider
+      )
+    ) {
+      notify('error', t('settings.chooseProvider'))
+      return
+    }
+    const wanted = new Set(ids)
+    const tags = documentRef.current.tags.filter((tag) => wanted.has(tag.id))
     if (!tags.length) return
-    setBusy(true)
+    const token = Symbol()
+    const requests = translationRequests.current
+    for (const tag of tags) requests.set(tag.id, token)
+    const { settings } = data
+    setTranslating(true)
     try {
-      const response = await promptApi.translate(
-        tags.map((tag) => tag.text),
-        data.settings.translate_provider,
-        data.settings.source_language,
-        data.settings.target_language
-      )
-      const translated = new Map(
-        tags.map((tag, index) => [tag.id, response.texts[index]])
-      )
+      const translated = new Map<string, string>()
+      for (let i = 0; i < tags.length; i += 100) {
+        const batch = tags.slice(i, i + 100)
+        const response = await promptApi.translate(
+          batch.map((tag) => tag.text),
+          settings.translate_provider,
+          settings.source_language,
+          settings.target_language
+        )
+        if (nodeRef.current !== node) return
+        if (
+          response.texts.length !== batch.length ||
+          response.texts.some((text) => !text.trim())
+        )
+          throw new Error(t('messages.invalidTranslation'))
+        batch.forEach((tag, index) =>
+          translated.set(tag.id, response.texts[index])
+        )
+      }
+      const current = documentRef.current
+      const values = new Map(current.tags.map((tag) => [tag.id, tag.text]))
+      for (const tag of tags) {
+        if (requests.get(tag.id) !== token || values.get(tag.id) !== tag.text)
+          translated.delete(tag.id)
+      }
+      if (!translated.size) return
       updateDocument(
         replaceTranslatedTags(
-          documentRef.current,
+          current,
           translated,
-          data.settings.preserve_translation_case
+          settings.preserve_translation_case
         )
       )
       notify('success', t('messages.translated'))
     } catch (reason) {
-      notify('error', reason instanceof Error ? reason.message : String(reason))
+      if (tags.some((tag) => requests.get(tag.id) === token))
+        reportError(reason)
     } finally {
-      setBusy(false)
+      for (const tag of tags)
+        if (requests.get(tag.id) === token) requests.delete(tag.id)
+      setTranslating(requests.size > 0)
     }
   }
 
-  const favoriteTags = async (ids: string[]) => {
-    if (!data || !polarity || !ids.length) return
-    const tags = document.tags.filter((tag) => ids.includes(tag.id))
-    const prompt = tags.map((tag) => tag.text).join(data.settings.separator)
+  const favoriteTags = async (ids?: string[]) => {
+    if (!data || !polarity) return
+    const current = documentRef.current
+    const selected = ids && new Set(ids)
+    const tags = selected
+      ? current.tags.filter((tag) => selected.has(tag.id))
+      : current.tags
+    const prompt = selected
+      ? serializeSelection(current, selected, data.settings)
+      : serializeDocument(current, data.settings)
+    if (!prompt.trim()) return
     try {
       const record = await promptApi.addRecord(
         'favorites',
@@ -333,369 +350,299 @@ function App() {
         prompt,
         tags.map((tag) => tag.text)
       )
-      setData((current) =>
-        current
+      setData((prev) =>
+        prev
           ? {
-              ...current,
+              ...prev,
               collections: {
-                ...current.collections,
+                ...prev.collections,
                 favorites: {
-                  ...current.collections.favorites,
+                  ...prev.collections.favorites,
                   [polarity]: [
-                    ...current.collections.favorites[polarity],
+                    ...prev.collections.favorites[polarity],
                     record
-                  ]
+                  ].slice(-1000)
                 }
               }
             }
-          : current
+          : prev
       )
       notify('success', t('messages.favorited'))
     } catch (reason) {
-      notify('error', reason instanceof Error ? reason.message : String(reason))
+      reportError(reason)
     }
-  }
-
-  const useRecord = (record: PromptRecord) => {
-    updateDocument(documentFromPrompt(record.prompt))
-    patchPanel({ drawer: null })
   }
 
   const deleteRecord = async (kind: CollectionKind, record: PromptRecord) => {
     if (!polarity) return
-    await promptApi.deleteRecord(kind, polarity, record.id)
-    setData((current) =>
-      current
-        ? {
-            ...current,
-            collections: {
-              ...current.collections,
-              [kind]: {
-                ...current.collections[kind],
-                [polarity]: current.collections[kind][polarity].filter(
-                  (item) => item.id !== record.id
-                )
+    try {
+      await promptApi.deleteRecord(kind, polarity, record.id)
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              collections: {
+                ...prev.collections,
+                [kind]: {
+                  ...prev.collections[kind],
+                  [polarity]: prev.collections[kind][polarity].filter(
+                    (item) => item.id !== record.id
+                  )
+                }
               }
             }
-          }
-        : current
-    )
+          : prev
+      )
+    } catch (reason) {
+      reportError(reason)
+    }
   }
 
-  const saveSettings = async (updates: Partial<Settings>) => {
-    const settings = await promptApi.saveSettings(updates)
-    if (updates.language) {
-      await i18n.changeLanguage(settings.language)
-      await reload()
-      return
-    }
-    setData((current) => (current ? { ...current, settings } : current))
-    if (node) {
-      const widget = node.widgets?.find((item) => item.name === 'prompt')
-      if (widget)
-        widget.value = serializeDocument(documentRef.current, settings)
-      node.setDirtyCanvas?.(true, true)
-    }
+  const saveSettings = (updates: SettingsUpdate) => {
+    saves.current = saves.current
+      .then(async () => {
+        const settings = await promptApi.saveSettings(updates)
+        // ComfyUI can call the widget callback synchronously when its value changes.
+        settingsRef.current = settings
+        setData((prev) => (prev ? { ...prev, settings } : prev))
+        if (updates.language) {
+          await i18n.changeLanguage(settings.language)
+          const { group_tags } = await promptApi.bootstrap()
+          setData((prev) => (prev ? { ...prev, group_tags } : prev))
+        }
+        if (
+          [
+            'separator',
+            'auto_remove_space',
+            'trailing_comma',
+            'blacklist'
+          ].some((key) => key in updates)
+        ) {
+          updateDocument(documentRef.current)
+        }
+      })
+      .catch(reportError)
+    return saves.current
   }
 
   const saveCredentials = async (
     provider: string,
     config: Record<string, string>
   ) => {
-    setBusy(true)
+    setSavingCredentials(true)
     try {
       const result = await promptApi.saveCredentials(provider, config)
-      setData((current) =>
-        current
+      setData((prev) =>
+        prev
           ? {
-              ...current,
+              ...prev,
               credentials: {
-                ...current.credentials,
+                ...prev.credentials,
                 [provider]: { configured: true, values: result.values }
               }
             }
-          : current
+          : prev
       )
       notify('success', t('messages.saved'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const generate = async (request: string) => {
-    setBusy(true)
-    try {
-      const response = await promptApi.generate([
-        {
-          role: 'system',
-          content:
-            'Create concise Stable Diffusion prompt tags. Return only a comma-separated prompt without commentary.'
-        },
-        { role: 'user', content: request }
-      ])
-      return response.content
+      return true
     } catch (reason) {
-      notify('error', reason instanceof Error ? reason.message : String(reason))
-      return ''
+      reportError(reason)
+      return false
     } finally {
-      setBusy(false)
+      setSavingCredentials(false)
     }
   }
 
-  const toggleDrawer = (drawer: Drawer) =>
-    patchPanel({ drawer: panel.drawer === drawer ? null : drawer })
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      notify('success', t('messages.copied'))
+    } catch {
+      notify('error', t('messages.copyFailed'))
+    }
+  }
 
   const selectedTexts = useMemo(
-    () => new Set(document.tags.map((tag) => tag.text)),
+    () => new Set(document.tags.map((tag) => unwrapWeight(tag.text))),
     [document]
   )
 
-  const tagColors = useMemo(() => {
-    if (!data) return {}
-    const result: Record<string, string> = {}
-    data.group_tags.forEach((category) =>
+  const library = useMemo(() => {
+    const colors: Record<string, string> = Object.create(null)
+    const translations: Record<string, string> = Object.create(null)
+    data?.group_tags.forEach((category) =>
       category.groups.forEach((group) => {
         if (!isGroupTagGroup(group)) return
         const color =
           data.settings.group_tag_colors[`${category.name}||${group.name}`] ||
           group.color
-        if (!color) return
-        Object.keys(group.tags).forEach((tag) => {
-          result[tag] = color
-        })
+        for (const [tag, local] of Object.entries(group.tags)) {
+          if (color) colors[tag] = color
+          if (local?.trim()) translations[tag] = local
+        }
       })
     )
-    return result
-  }, [data])
+    return { colors, translations }
+  }, [data?.group_tags, data?.settings.group_tag_colors])
 
-  const tagTranslations = useMemo(() => {
-    if (!data) return {}
-    const result: Record<string, string> = {}
-    data.group_tags.forEach((category) =>
-      category.groups.forEach((group) => {
-        if (!isGroupTagGroup(group)) return
-        Object.entries(group.tags).forEach(([tag, translation]) => {
-          if (typeof translation === 'string' && translation.trim()) {
-            result[tag] = translation
-          }
-        })
-      })
-    )
-    return result
-  }, [data])
-
-  const title = (
-    <div className="paio-window-title">
-      <strong>{t('app.title')}</strong>
-      <span>
-        {node && polarity
-          ? t(`node.${polarity}`, { title: node.title, id: node.id })
-          : t('node.none')}
-      </span>
-    </div>
-  )
-
-  const actions = (
-    <>
-      <IconButton
-        label={t('common.format')}
-        disabled={!polarity || !data}
-        onClick={() => updateDocument(formatDocument(document))}
-      >
-        <Sparkles />
-      </IconButton>
-      <IconButton
-        label={t('common.copy')}
-        disabled={!polarity || !data}
-        onClick={() => {
-          if (!data) return
-          void navigator.clipboard
-            .writeText(serializeDocument(document, data.settings))
-            .then(() => notify('success', t('messages.copied')))
-        }}
-      >
-        <ClipboardCopy />
-      </IconButton>
-      <IconButton
-        label={t('tabs.history')}
-        active={panel.drawer === 'history'}
-        onClick={() => toggleDrawer('history')}
-      >
-        <Clock3 />
-      </IconButton>
-      <IconButton
-        label={t('tabs.favorites')}
-        active={panel.drawer === 'favorites'}
-        onClick={() => toggleDrawer('favorites')}
-      >
-        <Heart />
-      </IconButton>
-      <IconButton
-        label={t('tabs.ai')}
-        active={panel.drawer === 'ai'}
-        onClick={() => toggleDrawer('ai')}
-      >
-        <BrainCircuit />
-      </IconButton>
-      <IconButton
-        label={t('tabs.settings')}
-        active={panel.drawer === 'settings'}
-        onClick={() => toggleDrawer('settings')}
-      >
-        <SettingsIcon />
-      </IconButton>
-      <IconButton
-        label={t('common.close')}
-        onClick={() => {
-          void commitCurrent()
-          patchPanel({ visible: false })
-        }}
-      >
-        <X />
-      </IconButton>
-    </>
-  )
-
-  const drawer = data && panel.drawer && (
-    <aside className="paio-drawer" aria-label={t(`tabs.${panel.drawer}`)}>
-      <div className="paio-drawer-header">
-        <strong>{t(`tabs.${panel.drawer}`)}</strong>
-        <IconButton
-          label={t('common.close')}
-          onClick={() => patchPanel({ drawer: null })}
-        >
-          <X />
-        </IconButton>
-      </div>
-      <div className="paio-drawer-content">
-        {panel.drawer === 'history' && (
-          <CollectionPanel
-            kind="history"
-            records={polarity ? data.collections.history[polarity] : []}
-            onUse={useRecord}
-            onDelete={(record) => deleteRecord('history', record)}
-          />
-        )}
-        {panel.drawer === 'favorites' && (
-          <CollectionPanel
-            kind="favorites"
-            records={polarity ? data.collections.favorites[polarity] : []}
-            onUse={useRecord}
-            onDelete={(record) => deleteRecord('favorites', record)}
-          />
-        )}
-        {panel.drawer === 'ai' && (
-          <AiPanel
-            busy={busy}
-            onGenerate={generate}
-            onUse={(prompt) => {
-              updateDocument({
-                version: 1,
-                tags: [...document.tags, ...documentFromPrompt(prompt).tags]
-              })
-              patchPanel({ drawer: null })
-            }}
-          />
-        )}
-        {panel.drawer === 'settings' && (
-          <SettingsPanel
-            settings={data.settings}
-            providers={data.providers}
-            credentials={data.credentials}
-            busy={busy}
-            onSaveSettings={saveSettings}
-            onSaveCredentials={saveCredentials}
-            onImport={promptApi.importLegacy}
-            onReload={reload}
-          />
-        )}
-      </div>
-    </aside>
-  )
-
+  const drawer = panel.drawer
+  const expanded = !!drawer || panel.libraryExpanded
+  const tabs = [
+    ['words', Library],
+    ['history', Clock3],
+    ['favorites', Heart],
+    ['settings', SettingsIcon]
+  ] as const
   return (
     <FloatingPanel
       state={panel}
-      title={title}
-      actions={actions}
+      title={
+        <div className="paio-window-title">
+          <Layers3 className="paio-logo" />
+          <strong>{t('app.title')}</strong>
+          {node && polarity && (
+            <span className={polarity} title={node.title}>
+              {t(`node.${polarity}`, { id: node.id })}
+            </span>
+          )}
+        </div>
+      }
+      actions={
+        <>
+          <span className="paio-note" role="status">
+            {note}
+          </span>
+          {polarity && (
+            <button
+              aria-expanded={expanded}
+              title={t('tabs.togglePanel')}
+              aria-label={t('tabs.togglePanel')}
+              onClick={() =>
+                patchPanel({ libraryExpanded: !expanded, drawer: null })
+              }
+            >
+              <PanelRight />
+            </button>
+          )}
+          <button
+            aria-label={t('common.close')}
+            title={t('common.close')}
+            onClick={close}
+          >
+            <X />
+          </button>
+        </>
+      }
       onStateChange={updatePanel}
     >
-      <div className={`paio-workspace ${panel.drawer ? 'has-drawer' : ''}`}>
-        <main className="paio-main-content">
-          {!data ? (
-            <div className="paio-loading">{error || t('common.loading')}</div>
-          ) : polarity ? (
-            <>
-              <TagEditor
-                document={document}
-                settings={data.settings}
-                models={data.models}
-                tagColors={tagColors}
-                tagTranslations={tagTranslations}
-                busy={busy}
-                rawExpanded={panel.rawExpanded}
-                onRawExpandedChange={(rawExpanded) =>
-                  patchPanel({ rawExpanded })
-                }
-                onChange={updateDocument}
-                onCommit={() => void commitCurrent()}
-                onTranslate={translateTags}
-                onFavorite={favoriteTags}
-              />
-              <section className="paio-library-shell">
-                <button
-                  type="button"
-                  className="paio-section-heading"
-                  onClick={() =>
-                    patchPanel({ libraryExpanded: !panel.libraryExpanded })
-                  }
-                  aria-expanded={panel.libraryExpanded}
-                >
-                  <Library />
-                  <span>{t('tabs.words')}</span>
-                </button>
-                {panel.libraryExpanded && (
-                  <GroupLibrary
-                    categories={data.group_tags}
-                    colors={data.settings.group_tag_colors}
-                    activeGroup={data.settings.active_group}
-                    selectedTexts={selectedTexts}
-                    onToggle={(text) => {
-                      const existing = document.tags.find(
-                        (tag) => tag.text === text
-                      )
-                      updateDocument({
-                        version: 1,
-                        tags: existing
-                          ? document.tags.filter(
-                              (tag) => tag.id !== existing.id
-                            )
-                          : [...document.tags, createTag(text)]
+      {!data ? (
+        <div className="paio-empty">
+          {error || t('common.loading')}
+          {error && (
+            <button onClick={() => void reload()}>{t('common.retry')}</button>
+          )}
+        </div>
+      ) : !polarity ? (
+        <div className="paio-empty">
+          <BookOpenText />
+          {t('node.selectHint')}
+        </div>
+      ) : (
+        <div className={`paio-workspace ${expanded ? 'expanded' : ''}`}>
+          <TagEditor
+            key={binding}
+            document={document}
+            settings={data.settings}
+            models={data.models}
+            tagColors={library.colors}
+            tagTranslations={library.translations}
+            busy={translating}
+            rawExpanded={panel.rawExpanded}
+            onRawExpandedChange={(rawExpanded) => patchPanel({ rawExpanded })}
+            onChange={updateDocument}
+            onCommit={commitCurrent}
+            onTranslate={translateTags}
+            onFavorite={favoriteTags}
+            onCopy={copy}
+          />
+          {expanded && (
+            <aside className="paio-drawer">
+              <nav className="paio-tabs">
+                {tabs.map(([key, Icon]) => (
+                  <button
+                    key={key}
+                    aria-pressed={(drawer ?? 'words') === key}
+                    onClick={() => {
+                      if (key === 'history') commitCurrent()
+                      patchPanel({
+                        drawer: key === 'words' ? null : key,
+                        libraryExpanded: true
                       })
                     }}
-                    onActiveChange={(categoryIndex, groupIndex) =>
-                      void saveSettings({
-                        active_group: {
-                          ...data.settings.active_group,
-                          categoryIndex,
-                          groupIndex
-                        }
-                      })
-                    }
-                  />
-                )}
-              </section>
-            </>
-          ) : (
-            <div className="paio-empty prominent">
-              <BookOpenText />
-              <strong>{t('node.selectHint')}</strong>
-              <span>{t('node.lockHint')}</span>
-            </div>
+                  >
+                    <Icon />
+                    {t(`tabs.${key}`)}
+                  </button>
+                ))}
+              </nav>
+              {!drawer && (
+                <GroupLibrary
+                  categories={data.group_tags}
+                  colors={data.settings.group_tag_colors}
+                  activeGroup={data.settings.active_group}
+                  selectedTexts={selectedTexts}
+                  onToggle={(text) => {
+                    const tags = documentRef.current.tags
+                    updateDocument({
+                      version: 1,
+                      tags: selectedTexts.has(text)
+                        ? filterTagsPreservingLineBreaks(
+                            tags,
+                            (tag) => unwrapWeight(tag.text) !== text
+                          )
+                        : [...tags, createTag(text)]
+                    })
+                  }}
+                  onActiveChange={(categoryIndex, groupIndex) =>
+                    void saveSettings({
+                      active_group: {
+                        ...data.settings.active_group,
+                        categoryIndex,
+                        groupIndex
+                      }
+                    })
+                  }
+                />
+              )}
+              {(drawer === 'history' || drawer === 'favorites') && (
+                <CollectionPanel
+                  key={drawer}
+                  kind={drawer}
+                  records={data.collections[drawer][polarity]}
+                  onUse={(record) => {
+                    commitCurrent()
+                    updateDocument(
+                      documentFromPrompt(record.prompt, data.settings.separator)
+                    )
+                    patchPanel({ drawer: null })
+                  }}
+                  onDelete={(record) => deleteRecord(drawer, record)}
+                />
+              )}
+              {drawer === 'settings' && (
+                <SettingsPanel
+                  settings={data.settings}
+                  providers={data.providers}
+                  credentials={data.credentials}
+                  busy={savingCredentials}
+                  onSaveSettings={saveSettings}
+                  onSaveCredentials={saveCredentials}
+                />
+              )}
+            </aside>
           )}
-        </main>
-        {drawer}
-      </div>
+        </div>
+      )}
     </FloatingPanel>
   )
 }

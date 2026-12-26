@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "comfyui_prompt_all_in_one"
 version = "0.0.1"
-description = "A bilingual prompt editor, library, history, translation, and AI assistant for ComfyUI"
+description = "A bilingual prompt editor with a tag library, history, favorites and translation for ComfyUI"
 authors = [
   {name = "DaNiuNai", email = "you@gmail.com"}
 ]
@@ -16,8 +16,7 @@ classifiers = []
 dependencies = [
     "requests>=2.31",
     "PyYAML>=6.0",
-    "openai>=1.0",
-    "translators>=5.9",
+    "translators>=6.0.4",
 ]
 
 
@@ -80,10 +79,6 @@ disable_error_code = "attr-defined"
 [[tool.mypy.overrides]]
 module = "prompt_all_in_one.legacy_translators.*"
 ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "translators"
-ignore_missing_imports = true
 
 [tool.ruff]
 extend-exclude = ["prompt_all_in_one/legacy_translators"]

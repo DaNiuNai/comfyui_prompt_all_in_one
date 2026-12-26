@@ -1,60 +1,67 @@
 {
-  "app": { "title": "提示词全能编辑器" },
+  "app": {
+    "title": "提示词全能编辑器"
+  },
   "common": {
     "add": "添加",
     "clearSelection": "清除选择",
     "close": "关闭",
-    "copy": "复制提示词",
+    "copy": "复制",
     "delete": "删除",
     "disable": "禁用",
     "edit": "编辑",
     "enable": "启用",
-    "enableDisable": "启用/禁用",
     "favorite": "收藏",
     "format": "格式化并去重",
     "loading": "正在载入提示词编辑器…",
     "select": "选择标签",
-    "selectAll": "全选/取消",
+    "selectAll": "全选",
     "translate": "翻译",
-    "working": "处理中…"
+    "working": "处理中…",
+    "retry": "重试",
+    "more": "更多操作",
+    "clear": "清空搜索"
   },
   "tabs": {
-    "editor": "编辑",
     "words": "词库",
     "history": "历史",
     "favorites": "收藏",
-    "ai": "AI 生成",
-    "settings": "设置"
+    "settings": "设置",
+    "togglePanel": "展开或收起侧栏"
   },
   "node": {
-    "positive": "正向 · {{title}} #{{id}}",
-    "negative": "负向 · {{title}} #{{id}}",
-    "none": "尚未绑定提示词节点",
-    "selectHint": "请点击 Prompt All in One 正向或负向节点内的“打开提示词编辑器”按钮。",
-    "lockHint": "窗口会锁定到显式打开的节点，普通画布选择不会切换编辑目标。"
+    "positive": "正向 #{{id}}",
+    "negative": "负向 #{{id}}",
+    "selectHint": "请点击 Prompt All in One 正向或负向节点内的“打开提示词编辑器”按钮。"
   },
   "editor": {
     "rawPrompt": "提示词文本",
     "placeholder": "输入以逗号分隔的提示词",
-    "addPlaceholder": "添加一个或多个标签",
+    "addPlaceholder": "输入标签，用逗号或换行分隔",
     "batchTools": "批量工具",
     "tagTools": "标签工具",
     "selectedCount": "已选择 {{count}} 项",
-    "empty": "当前提示词为空",
-    "counts": "{{tags}} 个标签 · {{characters}} 个字符",
+    "empty": "从词库点选或在下方输入标签",
     "weightDown": "降低权重",
     "weightUp": "提高权重",
     "wrap": "使用 {{wrapper}} 包裹",
-    "restoreOriginal": "恢复翻译前的原文"
+    "restoreOriginal": "恢复翻译前的原文",
+    "tags": "标签",
+    "characters": "{{count}} 字符",
+    "hint": "双击编辑 · 右键启用或禁用 · 拖动排序",
+    "drag": "拖动排序",
+    "rawHint": "失焦或 Ctrl + Enter 应用",
+    "favoritePrompt": "收藏当前提示词"
   },
   "library": {
-    "search": "搜索英文或中文提示词",
-    "resultLimit": "当前仅显示前 400 项，请输入关键词缩小范围。"
+    "search": "搜索全部词库，支持中英文",
+    "category": "分类",
+    "group": "分组",
+    "empty": "没有匹配的提示词"
   },
   "collections": {
     "history": "编辑历史",
     "favorites": "收藏夹",
-    "untitled": "未命名",
     "empty": "暂无记录"
   },
   "models": {
@@ -80,36 +87,25 @@
         "edit": "编辑标签",
         "disable": "启用/禁用标签",
         "extend": "显示操作菜单"
-      }
+      },
+      "quick": "显示权重按钮"
     },
     "translation": "在线翻译",
     "provider": "翻译服务",
+    "chooseProvider": "请在设置中重新选择翻译服务",
     "sourceLanguage": "源语言",
     "targetLanguage": "目标语言",
     "autoTranslateOnAdd": "添加中文标签时自动翻译",
     "preserveTranslationCase": "保留翻译结果的原始大小写",
     "secretConfigured": "已配置；留空可保留现有密钥",
-    "saveService": "保存服务配置",
-    "ai": "兼容 OpenAI 的 AI 服务",
-    "api_base": "API 地址",
-    "model": "模型",
-    "api_key": "API 密钥",
-    "importTitle": "导入旧数据",
-    "importHint": "选择旧版 storage 文件夹。只上传受支持的 JSON；翻译及 AI 密钥不会导入。",
-    "previewImport": "预览导入",
-    "commitImport": "确认导入",
-    "importSummary": "可导入 {{accepted}} 条，跳过 {{skipped}} 条，无效 {{invalid}} 条，设置 {{settings}} 项。"
-  },
-  "ai": {
-    "request": "描述你希望生成的画面",
-    "placeholder": "例如：雨夜东京街头的电影感人像",
-    "generate": "生成提示词",
-    "use": "追加到当前提示词"
+    "saveService": "保存服务配置"
   },
   "messages": {
     "copied": "提示词已复制",
     "favorited": "已加入收藏",
     "saved": "设置已保存",
-    "translated": "翻译完成"
+    "translated": "翻译完成",
+    "copyFailed": "无法访问剪贴板，请从提示词文本手动复制",
+    "invalidTranslation": "翻译结果不完整，请重试"
   }
 }

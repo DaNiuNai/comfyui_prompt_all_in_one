@@ -1,60 +1,67 @@
 {
-  "app": { "title": "Prompt All in One" },
+  "app": {
+    "title": "Prompt All in One"
+  },
   "common": {
     "add": "Add",
     "clearSelection": "Clear selection",
     "close": "Close",
-    "copy": "Copy prompt",
+    "copy": "Copy",
     "delete": "Delete",
     "disable": "Disable",
     "edit": "Edit",
     "enable": "Enable",
-    "enableDisable": "Enable / disable",
     "favorite": "Favorite",
     "format": "Format and deduplicate",
     "loading": "Loading the prompt editor…",
     "select": "Select tag",
-    "selectAll": "Select all / clear",
+    "selectAll": "Select all",
     "translate": "Translate",
-    "working": "Working…"
+    "working": "Working…",
+    "retry": "Retry",
+    "more": "More actions",
+    "clear": "Clear search"
   },
   "tabs": {
-    "editor": "Editor",
     "words": "Word library",
     "history": "History",
     "favorites": "Favorites",
-    "ai": "AI generation",
-    "settings": "Settings"
+    "settings": "Settings",
+    "togglePanel": "Toggle side panel"
   },
   "node": {
-    "positive": "Positive · {{title}} #{{id}}",
-    "negative": "Negative · {{title}} #{{id}}",
-    "none": "No prompt node bound",
-    "selectHint": "Click Open Prompt Editor inside a Prompt All in One positive or negative node.",
-    "lockHint": "The window stays locked to the explicitly opened node; ordinary canvas selection does not retarget it."
+    "positive": "Positive #{{id}}",
+    "negative": "Negative #{{id}}",
+    "selectHint": "Click Open Prompt Editor inside a Prompt All in One positive or negative node."
   },
   "editor": {
     "rawPrompt": "Prompt text",
     "placeholder": "Enter comma-separated prompt tags",
-    "addPlaceholder": "Add one or more tags",
+    "addPlaceholder": "Separate tags with commas or new lines",
     "batchTools": "Batch tools",
     "tagTools": "Tag tools",
     "selectedCount": "{{count}} selected",
-    "empty": "The prompt is empty",
-    "counts": "{{tags}} tags · {{characters}} characters",
+    "empty": "Pick a word or add tags below",
     "weightDown": "Decrease weight",
     "weightUp": "Increase weight",
     "wrap": "Wrap with {{wrapper}}",
-    "restoreOriginal": "Restore the text from before translation"
+    "restoreOriginal": "Restore the text from before translation",
+    "tags": "Tags",
+    "characters": "{{count}} characters",
+    "hint": "Double-click to edit · Right-click to toggle · Drag to sort",
+    "drag": "Drag to sort",
+    "rawHint": "Apply on blur or Ctrl + Enter",
+    "favoritePrompt": "Favorite current prompt"
   },
   "library": {
-    "search": "Search English or translated prompt words",
-    "resultLimit": "Only the first 400 results are shown. Enter a query to narrow the list."
+    "search": "Search the entire library",
+    "category": "Category",
+    "group": "Group",
+    "empty": "No matching words"
   },
   "collections": {
     "history": "Edit history",
     "favorites": "Favorites",
-    "untitled": "Untitled",
     "empty": "No records yet"
   },
   "models": {
@@ -80,36 +87,25 @@
         "edit": "Edit tag",
         "disable": "Enable / disable tag",
         "extend": "Show action menu"
-      }
+      },
+      "quick": "Show weight controls"
     },
     "translation": "Online translation",
     "provider": "Translation provider",
+    "chooseProvider": "Select a translation provider in Settings",
     "sourceLanguage": "Source language",
     "targetLanguage": "Target language",
     "autoTranslateOnAdd": "Automatically translate newly added Chinese tags",
     "preserveTranslationCase": "Preserve the translation result's original letter case",
     "secretConfigured": "Configured; leave blank to preserve the existing secret",
-    "saveService": "Save service configuration",
-    "ai": "OpenAI-compatible AI service",
-    "api_base": "API base URL",
-    "model": "Model",
-    "api_key": "API key",
-    "importTitle": "Import legacy data",
-    "importHint": "Choose the old storage folder. Only supported JSON files are uploaded; translation and AI keys are never imported.",
-    "previewImport": "Preview import",
-    "commitImport": "Commit import",
-    "importSummary": "{{accepted}} importable, {{skipped}} skipped, {{invalid}} invalid, and {{settings}} settings."
-  },
-  "ai": {
-    "request": "Describe the image you want to generate",
-    "placeholder": "For example: a cinematic portrait on a rainy Tokyo street",
-    "generate": "Generate prompt",
-    "use": "Append to the current prompt"
+    "saveService": "Save service configuration"
   },
   "messages": {
     "copied": "Prompt copied",
     "favorited": "Added to favorites",
     "saved": "Settings saved",
-    "translated": "Translation complete"
+    "translated": "Translation complete",
+    "copyFailed": "Clipboard unavailable. Copy the prompt text manually.",
+    "invalidTranslation": "Incomplete translation. Try again."
   }
 }

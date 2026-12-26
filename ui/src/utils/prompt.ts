@@ -32,7 +32,7 @@ export function createTag(text: string, lineBreakBefore = false): PromptTag {
   return tag
 }
 
-function promptParts(input: string): PromptPart[] {
+function promptParts(input: string, separator = ''): PromptPart[] {
   const source = input
     .replace(NORMALIZED_SEPARATORS, ',')
     .replace(/\t|\r/g, '\n')
@@ -55,7 +55,9 @@ function promptParts(input: string): PromptPart[] {
     buffer = ''
   }
 
-  for (const character of source) {
+  const delimiter = separator.trim().replace(NORMALIZED_SEPARATORS, ',')
+  for (let i = 0; i < source.length; i++) {
+    const character = source[i]
     if (escaped) {
       buffer += character
       escaped = false
@@ -64,6 +66,11 @@ function promptParts(input: string): PromptPart[] {
     if (character === '\\') {
       buffer += character
       escaped = true
+      continue
+    }
+    if (delimiter && !stack.length && source.startsWith(delimiter, i)) {
+      flush()
+      i += delimiter.length - 1
       continue
     }
     if (BRACKETS[character]) {
@@ -91,10 +98,13 @@ export function splitPrompt(input: string): string[] {
   return promptParts(input).map((part) => part.text)
 }
 
-export function documentFromPrompt(prompt: string): PromptDocument {
+export function documentFromPrompt(
+  prompt: string,
+  separator = ''
+): PromptDocument {
   return {
     version: 1,
-    tags: promptParts(prompt).map((part) =>
+    tags: promptParts(prompt, separator).map((part) =>
       createTag(part.text, part.lineBreakBefore)
     )
   }
@@ -103,28 +113,35 @@ export function documentFromPrompt(prompt: string): PromptDocument {
 export function isPromptDocument(value: unknown): value is PromptDocument {
   if (!value || typeof value !== 'object') return false
   const candidate = value as Partial<PromptDocument>
-  return (
-    candidate.version === 1 &&
-    Array.isArray(candidate.tags) &&
-    candidate.tags.every(
-      (tag) =>
-        tag &&
-        typeof tag.id === 'string' &&
-        typeof tag.text === 'string' &&
-        typeof tag.enabled === 'boolean' &&
-        (tag.lineBreakBefore === undefined ||
-          typeof tag.lineBreakBefore === 'boolean')
+  if (candidate.version !== 1 || !Array.isArray(candidate.tags)) return false
+  const ids = new Set<string>()
+  for (const tag of candidate.tags) {
+    if (
+      !tag ||
+      typeof tag.id !== 'string' ||
+      !tag.id ||
+      ids.has(tag.id) ||
+      typeof tag.text !== 'string' ||
+      typeof tag.enabled !== 'boolean' ||
+      (tag.translation !== undefined && typeof tag.translation !== 'string') ||
+      (tag.lineBreakBefore !== undefined &&
+        typeof tag.lineBreakBefore !== 'boolean')
     )
-  )
+      return false
+    ids.add(tag.id)
+  }
+  return true
+}
+
+function blacklistFor(settings: Settings) {
+  return new Set(settings.blacklist.map((item) => item.trim().toLowerCase()))
 }
 
 export function serializeDocument(
   document: PromptDocument,
   settings: Settings
 ): string {
-  const blacklist = new Set(
-    settings.blacklist.map((item) => item.trim().toLowerCase())
-  )
+  const blacklist = blacklistFor(settings)
   const separator = settings.auto_remove_space
     ? settings.separator.trimEnd() + ' '
     : settings.separator
@@ -148,6 +165,21 @@ export function serializeDocument(
   return prompt && settings.trailing_comma ? `${prompt.trimEnd()},` : prompt
 }
 
+export function serializeSelection(
+  document: PromptDocument,
+  ids: ReadonlySet<string>,
+  settings: Settings
+) {
+  const tags = filterTagsPreservingLineBreaks(document.tags, (tag) =>
+    ids.has(tag.id)
+  )
+  for (const tag of tags) tag.enabled = true
+  return serializeDocument(
+    { version: 1, tags },
+    { ...settings, blacklist: [], trailing_comma: false }
+  )
+}
+
 export function replaceTranslatedTags(
   document: PromptDocument,
   translations: ReadonlyMap<string, string>,
@@ -159,12 +191,13 @@ export function replaceTranslatedTags(
       const translated = translations.get(tag.id)
       if (translated === undefined || !translated.trim()) return tag
       const translatedText = preserveCase
-        ? translated
-        : translated.toLowerCase()
+        ? translated.trim()
+        : translated.trim().toLowerCase()
+      if (translatedText === tag.text) return tag
       return {
         ...tag,
         text: translatedText,
-        translation: translatedText === tag.text ? undefined : tag.text
+        translation: tag.translation ?? tag.text
       }
     })
   }
@@ -173,14 +206,42 @@ export function replaceTranslatedTags(
 export function reconcilePromptDocument(
   stored: unknown,
   prompt: string,
-  settings: Settings
+  settings: Settings,
+  preserveHidden = false
 ): PromptDocument {
-  if (
-    isPromptDocument(stored) &&
-    serializeDocument(stored, settings) === prompt
-  )
-    return stored
-  return documentFromPrompt(prompt)
+  if (!isPromptDocument(stored))
+    return documentFromPrompt(prompt, settings.separator)
+  if (serializeDocument(stored, settings) === prompt) return stored
+  const next = documentFromPrompt(prompt, settings.separator)
+  const previous = new Map<string, PromptTag[]>()
+  for (const tag of stored.tags) {
+    if (!tag.enabled) continue
+    const key = tag.text.trim()
+    const matches = previous.get(key)
+    if (matches) matches.push(tag)
+    else previous.set(key, [tag])
+  }
+  let matched = false
+  for (const tag of next.tags) {
+    const old = previous.get(tag.text)?.shift()
+    if (!old) continue
+    matched = true
+    tag.id = old.id
+    if (old.translation) tag.translation = old.translation
+  }
+  if (matched || preserveHidden) {
+    const blacklist = blacklistFor(settings)
+    stored.tags.forEach((tag, index) => {
+      if (
+        !tag.enabled ||
+        (blacklist.has(unwrapWeight(tag.text).toLowerCase()) &&
+          !next.tags.some((item) => item.id === tag.id))
+      ) {
+        next.tags.splice(index, 0, tag)
+      }
+    })
+  }
+  return next
 }
 
 export function filterTagsPreservingLineBreaks(
@@ -210,11 +271,15 @@ export function formatDocument(document: PromptDocument): PromptDocument {
     ...tag,
     text: tag.text.trim().replace(/\s+/g, ' ')
   }))
+  const enabled = new Set(
+    formatted.filter((tag) => tag.enabled).map((tag) => tag.text.toLowerCase())
+  )
   return {
     version: 1,
     tags: filterTagsPreservingLineBreaks(formatted, (tag) => {
       const key = tag.text.toLowerCase()
-      if (!key || seen.has(key)) return false
+      if (!key || seen.has(key) || (!tag.enabled && enabled.has(key)))
+        return false
       seen.add(key)
       return true
     })
@@ -222,12 +287,14 @@ export function formatDocument(document: PromptDocument): PromptDocument {
 }
 
 export function adjustWeight(text: string, delta: number): string {
-  const match = /^\((.*):(-?\d+(?:\.\d+)?)\)$/.exec(text.trim())
-  if (match) {
-    const weight = Math.max(0, Number.parseFloat(match[2]) + delta)
-    return `(${match[1]}:${weight.toFixed(2).replace(/0$/, '').replace(/\.0$/, '')})`
-  }
-  return `(${text.trim()}:${(1 + delta).toFixed(1)})`
+  const value = text.trim()
+  const lora = /^(<lora:[^:>]+)(?::(-?\d*\.?\d+))?>$/i.exec(value)
+  const weighted = /^\(([\s\S]*):\s*(-?\d*\.?\d+)\)$/.exec(value)
+  const weight = Number(
+    (Number(lora?.[2] ?? weighted?.[2] ?? 1) + delta).toFixed(6)
+  )
+  if (lora) return `${lora[1]}:${weight}>`
+  return `(${weighted?.[1] ?? value}:${weight})`
 }
 
 export function wrapTag(text: string, wrapper: '()' | '[]' | '{}'): string {
@@ -236,17 +303,18 @@ export function wrapTag(text: string, wrapper: '()' | '[]' | '{}'): string {
 }
 
 export function unwrapWeight(text: string): string {
-  const trimmed = text.trim()
-  const weighted = /^\((.*):(-?\d+(?:\.\d+)?)\)$/.exec(trimmed)
-  if (weighted) return weighted[1].trim()
-  if (
-    (trimmed.startsWith('(') && trimmed.endsWith(')')) ||
-    (trimmed.startsWith('[') && trimmed.endsWith(']')) ||
-    (trimmed.startsWith('{') && trimmed.endsWith('}'))
+  let value = text.trim()
+  while (
+    value.length > 1 &&
+    '([{'.includes(value[0]) &&
+    BRACKETS[value[0]] === value[value.length - 1]
   ) {
-    return trimmed.slice(1, -1).trim()
+    value = value
+      .slice(1, -1)
+      .replace(/:\s*-?\d*\.?\d+$/, '')
+      .trim()
   }
-  return trimmed
+  return value
 }
 
 function normalizedModelNames(names: string[]): Set<string> {
@@ -272,26 +340,17 @@ export function modelReferenceState(
   text: string,
   models: Record<'checkpoints' | 'loras' | 'embeddings', string[]>
 ): 'found' | 'missing' | null {
-  const lora = /<lora:([^:>]+)/i.exec(text)
-  if (lora)
-    return normalizedModelNames(models.loras).has(lora[1].toLowerCase())
-      ? 'found'
-      : 'missing'
-  const embedding = /(?:embedding:)?([\w./\\-]+)/i.exec(text)
-  if (text.toLowerCase().startsWith('embedding:') && embedding) {
-    return normalizedModelNames(models.embeddings).has(
-      embedding[1].toLowerCase()
-    )
-      ? 'found'
-      : 'missing'
-  }
-  const checkpoint = /^checkpoint:([\w./\\-]+)/i.exec(text)
-  if (checkpoint) {
-    return normalizedModelNames(models.checkpoints).has(
-      checkpoint[1].toLowerCase()
-    )
-      ? 'found'
-      : 'missing'
-  }
-  return null
+  const tag = unwrapWeight(text)
+  const lora = /<lora:([^:>]+)/i.exec(tag)
+  const embedding = /^embedding:(.+)$/i.exec(tag)
+  const checkpoint = /^checkpoint:(.+)$/i.exec(tag)
+  const reference = lora ?? embedding ?? checkpoint
+  if (!reference) return null
+  const names = lora
+    ? models.loras
+    : embedding
+      ? models.embeddings
+      : models.checkpoints
+  const name = reference[1].trim().replace(/\\/g, '/').toLowerCase()
+  return normalizedModelNames(names).has(name) ? 'found' : 'missing'
 }

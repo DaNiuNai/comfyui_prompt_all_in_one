@@ -17,14 +17,16 @@ import { CSS } from '@dnd-kit/utilities'
 import {
   Check,
   ClipboardCopy,
+  Ellipsis,
   Eye,
   EyeOff,
   FileText,
-  GripVertical,
   Heart,
   Languages,
   Minus,
+  Pencil,
   Plus,
+  Sparkles,
   Trash2,
   X
 } from 'lucide-react'
@@ -32,10 +34,12 @@ import {
   KeyboardEvent,
   PointerEvent as ReactPointerEvent,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState
 } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
 import { HotkeyAction, PromptDocument, PromptTag, Settings } from '../types'
@@ -44,8 +48,12 @@ import {
   containsChineseText,
   documentFromPrompt,
   filterTagsPreservingLineBreaks,
+  formatDocument,
   modelReferenceState,
+  reconcilePromptDocument,
   serializeDocument,
+  serializeSelection,
+  unwrapWeight,
   wrapTag
 } from '../utils/prompt'
 import { rectanglesIntersect, reorderTags } from '../utils/tagInteraction'
@@ -62,7 +70,8 @@ interface Props {
   onChange: (document: PromptDocument) => void
   onCommit: () => void
   onTranslate: (ids: string[]) => Promise<void>
-  onFavorite: (ids: string[]) => Promise<void>
+  onFavorite: (ids?: string[]) => Promise<void>
+  onCopy: (text: string) => Promise<void>
 }
 
 interface ContextMenuState {
@@ -76,7 +85,6 @@ interface SelectionStart {
   y: number
   pointerId: number
   base: Set<string>
-  moved: boolean
 }
 
 interface SelectionRectangle {
@@ -85,6 +93,18 @@ interface SelectionRectangle {
   width: number
   height: number
 }
+
+type TagAction =
+  | 'weight-down'
+  | 'weight-up'
+  | '()'
+  | '[]'
+  | '{}'
+  | 'translate'
+  | 'copy'
+  | 'favorite'
+  | 'toggle'
+  | 'delete'
 
 interface SortableTagProps {
   tag: PromptTag
@@ -95,29 +115,12 @@ interface SortableTagProps {
   libraryTranslation?: string
   settings: Settings
   editing: boolean
-  onEditingChange: (editing: boolean) => void
+  onFinish: (value?: string) => void
   shouldSuppressClick: () => boolean
-  onSelect: (event: ReactPointerEvent | React.MouseEvent) => void
-  onGesture: (
-    action: HotkeyAction,
-    event: React.MouseEvent,
-    immediate?: boolean
-  ) => void
+  onSelect: (range: boolean) => void
+  onGesture: (action: HotkeyAction, event: React.MouseEvent) => void
   onUpdate: (updates: Partial<PromptTag>) => void
-  onAction: (
-    action:
-      | 'weight-down'
-      | 'weight-up'
-      | 'wrap-round'
-      | 'wrap-square'
-      | 'wrap-curly'
-      | 'translate'
-      | 'copy'
-      | 'favorite'
-      | 'toggle'
-      | 'delete'
-  ) => void
-  onCommit: () => void
+  onAction: (action: TagAction) => void
 }
 
 function SortableTag({
@@ -129,40 +132,32 @@ function SortableTag({
   libraryTranslation,
   settings,
   editing,
-  onEditingChange,
+  onFinish,
   shouldSuppressClick,
   onSelect,
   onGesture,
   onUpdate,
-  onAction,
-  onCommit
+  onAction
 }: SortableTagProps) {
   const { t } = useTranslation()
-  const clickTimer = useRef<number | null>(null)
+  const clickTimer = useRef<number | undefined>(undefined)
+  const gesture = useRef(onGesture)
+  gesture.current = onGesture
   const {
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     transform,
     transition,
     isDragging
   } = useSortable({ id: tag.id, disabled: editing })
 
-  useEffect(
-    () => () => {
-      if (clickTimer.current !== null) window.clearTimeout(clickTimer.current)
-    },
-    []
-  )
-
-  const runAction = (
-    action: Parameters<SortableTagProps['onAction']>[0],
-    event: React.MouseEvent
-  ) => {
-    event.preventDefault()
-    event.stopPropagation()
-    onAction(action)
-  }
+  const cancelClick = () => window.clearTimeout(clickTimer.current)
+  useEffect(() => {
+    if (isDragging || editing) cancelClick()
+    return cancelClick
+  }, [isDragging, editing])
 
   const classes = [
     'paio-tag',
@@ -170,8 +165,7 @@ function SortableTag({
     !tag.enabled ? 'disabled' : '',
     modelState ?? '',
     isDragging ? 'dragging' : '',
-    groupDragging ? 'group-dragging' : '',
-    settings.hotkeys.hover === 'extend' ? 'hover-actions' : ''
+    groupDragging ? 'group-dragging' : ''
   ]
     .filter(Boolean)
     .join(' ')
@@ -194,31 +188,28 @@ function SortableTag({
         className="paio-tag-select"
         aria-label={t('common.select')}
         aria-pressed={selected}
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={onSelect}
+        onClick={(event) => onSelect(event.shiftKey)}
       >
-        {selected ? <Check /> : null}
+        {selected ? <Check /> : !tag.enabled ? <EyeOff /> : null}
       </button>
       <div className="paio-tag-main">
         {editing ? (
           <input
             className="paio-tag-input"
-            value={tag.text}
+            defaultValue={tag.text}
             autoFocus
-            onChange={(event) => onUpdate({ text: event.target.value })}
-            onBlur={() => {
-              onEditingChange(false)
-              onCommit()
-            }}
+            onFocus={(event) => event.target.select()}
+            onBlur={(event) => onFinish(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey) {
+              event.stopPropagation()
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return
+              if (event.key === 'Enter') {
                 event.preventDefault()
-                onEditingChange(false)
-                onCommit()
+                event.currentTarget.blur()
               }
               if (event.key === 'Escape') {
                 event.preventDefault()
-                onEditingChange(false)
+                onFinish()
               }
             }}
           />
@@ -226,39 +217,45 @@ function SortableTag({
           <button
             type="button"
             className="paio-tag-value"
+            title={tag.text}
+            ref={setActivatorNodeRef}
             {...attributes}
             {...listeners}
             onClick={(event) => {
+              cancelClick()
               if (shouldSuppressClick()) return
               if (event.ctrlKey || event.metaKey || event.shiftKey) {
-                onSelect(event)
+                onSelect(event.shiftKey)
                 return
               }
-              if (clickTimer.current !== null)
-                window.clearTimeout(clickTimer.current)
+              if (settings.hotkeys.click === 'none') return
               clickTimer.current = window.setTimeout(() => {
-                onGesture(settings.hotkeys.click, event)
-                clickTimer.current = null
+                if (!shouldSuppressClick())
+                  gesture.current(settings.hotkeys.click, event)
               }, 220)
             }}
             onDoubleClick={(event) => {
-              if (clickTimer.current !== null) {
-                window.clearTimeout(clickTimer.current)
-                clickTimer.current = null
-              }
-              onGesture(settings.hotkeys.double_click, event, true)
+              cancelClick()
+              if (
+                !event.shiftKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !shouldSuppressClick()
+              )
+                onGesture(settings.hotkeys.double_click, event)
             }}
             onContextMenu={(event) => {
               event.preventDefault()
-              if (clickTimer.current !== null) {
-                window.clearTimeout(clickTimer.current)
-                clickTimer.current = null
-              }
-              onGesture(settings.hotkeys.right_click, event, true)
+              cancelClick()
+              onGesture(settings.hotkeys.right_click, event)
             }}
           >
-            <GripVertical className="paio-grip" />
             <span>{tag.text}</span>
+            {!tag.translation && libraryTranslation && (
+              <small className="paio-library-translation">
+                {libraryTranslation}
+              </small>
+            )}
           </button>
         )}
         {tag.translation && !editing && (
@@ -266,19 +263,12 @@ function SortableTag({
             type="button"
             className="paio-translation"
             title={t('editor.restoreOriginal')}
-            onClick={(event) => {
-              event.stopPropagation()
-              onUpdate({
-                text: tag.translation ?? tag.text,
-                translation: undefined
-              })
-            }}
+            onClick={() =>
+              onUpdate({ text: tag.translation, translation: undefined })
+            }
           >
             {tag.translation}
           </button>
-        )}
-        {!tag.translation && libraryTranslation && !editing && (
-          <span className="paio-library-translation">{libraryTranslation}</span>
         )}
         {modelState && (
           <small className={`model-${modelState}`}>
@@ -286,82 +276,36 @@ function SortableTag({
           </small>
         )}
       </div>
-      <div className="paio-tag-actions" aria-label={t('editor.tagTools')}>
-        <button
-          type="button"
-          title={t('editor.weightDown')}
-          aria-label={t('editor.weightDown')}
-          onClick={(event) => runAction('weight-down', event)}
-        >
-          <Minus />
-        </button>
-        <button
-          type="button"
-          title={t('editor.weightUp')}
-          aria-label={t('editor.weightUp')}
-          onClick={(event) => runAction('weight-up', event)}
-        >
-          <Plus />
-        </button>
-        {(
-          [
-            ['wrap-round', '()'],
-            ['wrap-square', '[]'],
-            ['wrap-curly', '{}']
-          ] as const
-        ).map(([action, label]) => (
+      <button
+        className="paio-tag-more"
+        aria-label={t('common.more')}
+        title={t('common.more')}
+        aria-haspopup="menu"
+        onClick={(event) => {
+          cancelClick()
+          onGesture('extend', event)
+        }}
+      >
+        <Ellipsis />
+      </button>
+      {settings.hotkeys.hover === 'extend' && !editing && !isDragging && (
+        <div className="paio-quick">
           <button
-            type="button"
-            key={action}
-            title={t('editor.wrap', { wrapper: label })}
-            aria-label={t('editor.wrap', { wrapper: label })}
-            onClick={(event) => runAction(action, event)}
+            title={t('editor.weightDown')}
+            aria-label={t('editor.weightDown')}
+            onClick={() => onAction('weight-down')}
           >
-            {label}
+            <Minus />
           </button>
-        ))}
-        <button
-          type="button"
-          title={t('common.translate')}
-          aria-label={t('common.translate')}
-          onClick={(event) => runAction('translate', event)}
-        >
-          <Languages />
-        </button>
-        <button
-          type="button"
-          title={t('common.copy')}
-          aria-label={t('common.copy')}
-          onClick={(event) => runAction('copy', event)}
-        >
-          <ClipboardCopy />
-        </button>
-        <button
-          type="button"
-          title={t('common.favorite')}
-          aria-label={t('common.favorite')}
-          onClick={(event) => runAction('favorite', event)}
-        >
-          <Heart />
-        </button>
-        <button
-          type="button"
-          title={tag.enabled ? t('common.disable') : t('common.enable')}
-          aria-label={tag.enabled ? t('common.disable') : t('common.enable')}
-          onClick={(event) => runAction('toggle', event)}
-        >
-          {tag.enabled ? <EyeOff /> : <Eye />}
-        </button>
-        <button
-          type="button"
-          className="danger"
-          title={t('common.delete')}
-          aria-label={t('common.delete')}
-          onClick={(event) => runAction('delete', event)}
-        >
-          <Trash2 />
-        </button>
-      </div>
+          <button
+            title={t('editor.weightUp')}
+            aria-label={t('editor.weightUp')}
+            onClick={() => onAction('weight-up')}
+          >
+            <Plus />
+          </button>
+        </div>
+      )}
     </article>
   )
 }
@@ -378,7 +322,8 @@ export function TagEditor({
   onChange,
   onCommit,
   onTranslate,
-  onFavorite
+  onFavorite,
+  onCopy
 }: Props) {
   const { t } = useTranslation()
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -396,28 +341,76 @@ export function TagEditor({
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   )
+  const previousTags = useRef(document.tags)
+  useLayoutEffect(() => {
+    const area = tagAreaRef.current
+    const previous = previousTags.current
+    const tags = document.tags
+    if (
+      area &&
+      tags.length > previous.length &&
+      tags[0]?.id === previous[0]?.id
+    )
+      area.scrollTop = area.scrollHeight
+    previousTags.current = tags
+  }, [document.tags])
+
   const prompt = useMemo(
     () => serializeDocument(document, settings),
     [document, settings]
   )
-  const [rawPrompt, setRawPrompt] = useState(prompt)
+  const [draft, setDraft] = useState<string | null>(null)
+  const rawPrompt = draft ?? prompt
+  const menuRef = useRef<HTMLDivElement>(null)
+  const menuTag = document.tags.find((tag) => tag.id === contextMenu?.id)
 
-  useEffect(() => {
-    setRawPrompt(prompt)
-  }, [prompt])
+  useLayoutEffect(() => {
+    const menu = menuRef.current
+    if (!contextMenu || !menu) return
+    const x = Math.max(
+      6,
+      Math.min(contextMenu.x, window.innerWidth - menu.offsetWidth - 6)
+    )
+    const y = Math.max(
+      6,
+      Math.min(contextMenu.y, window.innerHeight - menu.offsetHeight - 6)
+    )
+    menu.style.left = x + 'px'
+    menu.style.top = y + 'px'
+    menu.focus({ preventScroll: true })
+  }, [contextMenu])
 
   useEffect(() => {
     const ids = new Set(document.tags.map((tag) => tag.id))
-    setSelected((current) => new Set([...current].filter((id) => ids.has(id))))
+    setSelected((current) =>
+      [...current].some((id) => !ids.has(id))
+        ? new Set([...current].filter((id) => ids.has(id)))
+        : current
+    )
+    if (lastSelected && !ids.has(lastSelected)) setLastSelected(null)
+    if (contextMenu && !ids.has(contextMenu.id)) setContextMenu(null)
     if (editingId && !ids.has(editingId)) setEditingId(null)
-  }, [document.tags, editingId])
+  }, [document.tags, editingId, lastSelected, contextMenu])
 
   useEffect(() => {
     if (!contextMenu) return
-    const close = () => setContextMenu(null)
+    const close = (event: Event) => {
+      if (
+        event.target instanceof Node &&
+        menuRef.current?.contains(event.target)
+      )
+        return
+      setContextMenu(null)
+    }
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('resize', close)
+    window.addEventListener('focusin', close)
     window.addEventListener('pointerdown', close)
     window.addEventListener('blur', close)
     return () => {
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('focusin', close)
       window.removeEventListener('pointerdown', close)
       window.removeEventListener('blur', close)
     }
@@ -427,12 +420,16 @@ export function TagEditor({
 
   const commitRawPrompt = () => {
     if (rawPrompt !== prompt) {
-      const next = documentFromPrompt(rawPrompt)
-      setRawPrompt(serializeDocument(next, settings))
+      const next = reconcilePromptDocument(document, rawPrompt, settings, true)
+      setDraft(serializeDocument(next, settings))
       onChange(next)
     }
     onCommit()
   }
+
+  useEffect(() => {
+    if (prompt === draft) setDraft(null)
+  }, [prompt, draft])
 
   const updateTag = (id: string, updates: Partial<PromptTag>) =>
     changeTags(
@@ -447,7 +444,7 @@ export function TagEditor({
     )
 
   const addTag = () => {
-    const additions = documentFromPrompt(newTag).tags
+    const additions = documentFromPrompt(newTag, settings.separator).tags
     if (!additions.length) return
     changeTags([...document.tags, ...additions])
     setNewTag('')
@@ -467,51 +464,51 @@ export function TagEditor({
     setSelected((current) => new Set([...current].filter((id) => !ids.has(id))))
   }
 
-  const toggleSelected = (id: string, range: boolean, additive: boolean) => {
+  const toggleSelected = (id: string, range: boolean) => {
     setSelected((current) => {
       if (range && lastSelected) {
         const from = document.tags.findIndex((tag) => tag.id === lastSelected)
         const to = document.tags.findIndex((tag) => tag.id === id)
         if (from >= 0 && to >= 0) {
-          const next = additive ? new Set(current) : new Set<string>()
+          const next = new Set(current)
           document.tags
             .slice(Math.min(from, to), Math.max(from, to) + 1)
             .forEach((tag) => next.add(tag.id))
           return next
         }
       }
-      const next = additive ? new Set(current) : new Set<string>()
-      if (current.has(id) && additive) next.delete(id)
+      const next = new Set(current)
+      if (current.has(id)) next.delete(id)
       else next.add(id)
       return next
     })
-    setLastSelected(id)
+    if (!range || !lastSelected) setLastSelected(id)
   }
 
   const copyTags = (ids: ReadonlySet<string>) => {
-    const value = document.tags
-      .filter((tag) => ids.has(tag.id))
-      .map((tag) => tag.text)
-      .join(settings.separator)
-    if (value) void navigator.clipboard.writeText(value)
+    const value = serializeSelection(document, ids, settings)
+    if (value) void onCopy(value)
   }
 
-  const performTagAction = (
-    id: string,
-    action: Parameters<SortableTagProps['onAction']>[0]
-  ) => {
+  const performTagAction = (id: string, action: TagAction) => {
     const tag = document.tags.find((item) => item.id === id)
     if (!tag) return
-    if (action === 'weight-down')
-      updateTag(id, { text: adjustWeight(tag.text, -0.1) })
-    if (action === 'weight-up')
-      updateTag(id, { text: adjustWeight(tag.text, 0.1) })
-    if (action === 'wrap-round')
-      updateTag(id, { text: wrapTag(tag.text, '()') })
-    if (action === 'wrap-square')
-      updateTag(id, { text: wrapTag(tag.text, '[]') })
-    if (action === 'wrap-curly')
-      updateTag(id, { text: wrapTag(tag.text, '{}') })
+    if (
+      action === 'weight-down' ||
+      action === 'weight-up' ||
+      action === '()' ||
+      action === '[]' ||
+      action === '{}'
+    ) {
+      const transform = (text: string) =>
+        action === 'weight-up' || action === 'weight-down'
+          ? adjustWeight(text, action === 'weight-up' ? 0.1 : -0.1)
+          : wrapTag(text, action)
+      updateTag(id, {
+        text: transform(tag.text),
+        translation: tag.translation && transform(tag.translation)
+      })
+    }
     if (action === 'translate') void onTranslate([id])
     if (action === 'copy') copyTags(new Set([id]))
     if (action === 'favorite') void onFavorite([id])
@@ -526,12 +523,15 @@ export function TagEditor({
   ) => {
     if (action === 'edit') setEditingId(id)
     if (action === 'disable') performTagAction(id, 'toggle')
-    if (action === 'extend')
+    if (action === 'extend') {
+      const target = event.currentTarget || (event.target as HTMLElement)
+      const rect = target.getBoundingClientRect()
       setContextMenu({
         id,
-        x: Math.max(8, Math.min(event.clientX, window.innerWidth - 160)),
-        y: Math.max(8, Math.min(event.clientY, window.innerHeight - 190))
+        x: event.clientX || rect.left,
+        y: event.clientY || rect.bottom
       })
+    }
   }
 
   const handleDragEnd = (event: DragEndEvent) => {
@@ -547,19 +547,22 @@ export function TagEditor({
   const handleEditorKey = (event: KeyboardEvent<HTMLElement>) => {
     const target = event.target as HTMLElement
     const isInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+    if (isInput || event.nativeEvent.isComposing || draggingId) return
     if (event.ctrlKey && event.key === 'Enter') {
       event.preventDefault()
       onCommit()
       return
     }
-    if (isInput) return
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
       event.preventDefault()
       setSelected(new Set(document.tags.map((tag) => tag.id)))
     }
     if (event.key === 'Escape') {
-      setSelected(new Set())
-      setContextMenu(null)
+      if (contextMenu) setContextMenu(null)
+      else {
+        setSelected(new Set())
+        setLastSelected(null)
+      }
     }
     if (event.key === 'Delete' && selected.size) {
       event.preventDefault()
@@ -568,9 +571,12 @@ export function TagEditor({
   }
 
   const beginMarquee = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return
+    if (event.button !== 0 || event.pointerType === 'touch') return
+    const bounds = event.currentTarget.getBoundingClientRect()
+    if (event.clientX - bounds.left > event.currentTarget.clientWidth) return
     const target = event.target as HTMLElement
     if (target.closest('[data-tag-id], button, input, textarea')) return
+    setLastSelected(null)
     const base =
       event.ctrlKey || event.metaKey ? new Set(selected) : new Set<string>()
     if (!event.ctrlKey && !event.metaKey) setSelected(new Set())
@@ -578,19 +584,22 @@ export function TagEditor({
       x: event.clientX,
       y: event.clientY,
       pointerId: event.pointerId,
-      base,
-      moved: false
+      base
     }
     event.currentTarget.setPointerCapture(event.pointerId)
-    event.currentTarget.focus()
+    event.currentTarget.focus({ preventScroll: true })
   }
 
   const moveMarquee = (event: ReactPointerEvent<HTMLDivElement>) => {
     const start = selectionStart.current
     const container = tagAreaRef.current
     if (!start || !container || start.pointerId !== event.pointerId) return
-    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < 4) return
-    start.moved = true
+    if (
+      !selectionRectangle &&
+      Math.hypot(event.clientX - start.x, event.clientY - start.y) < 4
+    )
+      return
+
     const selection = {
       left: Math.min(start.x, event.clientX),
       top: Math.min(start.y, event.clientY),
@@ -626,113 +635,164 @@ export function TagEditor({
     setSelectionRectangle(null)
   }
 
-  const selectionIds = [...selected]
+  const allSelected =
+    selected.size === document.tags.length && selected.size > 0
+  const defaultGestures =
+    settings.hotkeys.double_click === 'edit' &&
+    settings.hotkeys.right_click === 'disable'
+
+  const menuAction = (action: TagAction) => {
+    if (menuTag) performTagAction(menuTag.id, action)
+    setContextMenu(null)
+  }
 
   return (
     <section className="paio-editor" onKeyDown={handleEditorKey}>
-      <button
-        type="button"
-        className="paio-section-heading"
-        onClick={() => onRawExpandedChange(!rawExpanded)}
-        aria-expanded={rawExpanded}
-      >
-        <FileText />
-        <span>{t('editor.rawPrompt')}</span>
-      </button>
+      <div className="paio-editor-head">
+        <strong>
+          {t('editor.tags')} <span>{document.tags.length}</span>
+        </strong>
+        <div className="paio-tools">
+          <button
+            aria-label={t('editor.rawPrompt')}
+            aria-expanded={rawExpanded}
+            title={t('editor.rawPrompt')}
+            onClick={() => onRawExpandedChange(!rawExpanded)}
+          >
+            <FileText />
+            <span>{t('editor.rawPrompt')}</span>
+          </button>
+          <button
+            title={t('common.format')}
+            aria-label={t('common.format')}
+            disabled={!document.tags.length}
+            onClick={() => onChange(formatDocument(document))}
+          >
+            <Sparkles />
+          </button>
+          <button
+            title={t('common.copy')}
+            aria-label={t('common.copy')}
+            disabled={!prompt}
+            onClick={() => void onCopy(prompt)}
+          >
+            <ClipboardCopy />
+          </button>
+          <button
+            title={t('editor.favoritePrompt')}
+            aria-label={t('editor.favoritePrompt')}
+            disabled={!prompt}
+            onClick={() => void onFavorite()}
+          >
+            <Heart />
+          </button>
+        </div>
+      </div>
       {rawExpanded && (
         <textarea
           className="paio-raw-prompt"
           value={rawPrompt}
           rows={4}
-          onChange={(event) => setRawPrompt(event.target.value)}
+          onChange={(event) => setDraft(event.target.value)}
           onBlur={commitRawPrompt}
           onKeyDown={(event) => {
             event.stopPropagation()
-            if (
-              event.key !== 'Enter' ||
-              (!event.ctrlKey && !event.metaKey) ||
-              event.nativeEvent.isComposing
-            )
-              return
-            event.preventDefault()
-            commitRawPrompt()
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              setDraft(null)
+            }
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+              event.preventDefault()
+              commitRawPrompt()
+            }
           }}
           placeholder={t('editor.placeholder')}
         />
       )}
-
-      <div className="paio-add-row">
-        <input
-          value={newTag}
-          onChange={(event) => setNewTag(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
-              event.preventDefault()
-              addTag()
-            }
+      <div
+        className="paio-selection-toolbar"
+        aria-label={t('editor.batchTools')}
+      >
+        <button
+          className="paio-all"
+          aria-pressed={allSelected}
+          disabled={!document.tags.length}
+          onClick={() => {
+            setSelected(
+              allSelected
+                ? new Set()
+                : new Set(document.tags.map((tag) => tag.id))
+            )
+            setLastSelected(null)
           }}
-          placeholder={t('editor.addPlaceholder')}
-        />
-        <button type="button" onClick={addTag}>
-          <Plus />
-          <span>{t('common.add')}</span>
-        </button>
-      </div>
-
-      {selected.size > 0 && (
-        <div
-          className="paio-selection-toolbar"
-          aria-label={t('editor.batchTools')}
         >
-          <strong>{t('editor.selectedCount', { count: selected.size })}</strong>
-          <button type="button" onClick={() => copyTags(selected)}>
-            <ClipboardCopy />
-            <span>{t('common.copy')}</span>
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void onTranslate(selectionIds)}
-          >
-            <Languages />
-            <span>{t('common.translate')}</span>
-          </button>
-          <button type="button" onClick={() => void onFavorite(selectionIds)}>
-            <Heart />
-            <span>{t('common.favorite')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => updateSelected({ enabled: false })}
-          >
-            <EyeOff />
-            <span>{t('common.disable')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => updateSelected({ enabled: true })}
-          >
-            <Eye />
-            <span>{t('common.enable')}</span>
-          </button>
-          <button
-            type="button"
-            className="danger"
-            onClick={() => removeIds(selected)}
-          >
-            <Trash2 />
-            <span>{t('common.delete')}</span>
-          </button>
-          <button
-            type="button"
-            aria-label={t('common.clearSelection')}
-            title={t('common.clearSelection')}
-            onClick={() => setSelected(new Set())}
-          >
-            <X />
-          </button>
-        </div>
-      )}
+          <span>{allSelected && <Check />}</span>
+          {selected.size
+            ? t('editor.selectedCount', { count: selected.size })
+            : t('common.selectAll')}
+        </button>
+        {selected.size > 0 ? (
+          <div className="paio-tools">
+            <button
+              title={t('common.copy')}
+              aria-label={t('common.copy')}
+              onClick={() => copyTags(selected)}
+            >
+              <ClipboardCopy />
+            </button>
+            <button
+              title={t('common.translate')}
+              aria-label={t('common.translate')}
+              disabled={busy}
+              onClick={() => void onTranslate([...selected])}
+            >
+              <Languages />
+            </button>
+            <button
+              title={t('common.favorite')}
+              aria-label={t('common.favorite')}
+              onClick={() => void onFavorite([...selected])}
+            >
+              <Heart />
+            </button>
+            <button
+              title={t('common.disable')}
+              aria-label={t('common.disable')}
+              onClick={() => updateSelected({ enabled: false })}
+            >
+              <EyeOff />
+            </button>
+            <button
+              title={t('common.enable')}
+              aria-label={t('common.enable')}
+              onClick={() => updateSelected({ enabled: true })}
+            >
+              <Eye />
+            </button>
+            <button
+              title={t('common.delete')}
+              aria-label={t('common.delete')}
+              className="danger"
+              onClick={() => removeIds(selected)}
+            >
+              <Trash2 />
+            </button>
+            <button
+              aria-label={t('common.clearSelection')}
+              title={t('common.clearSelection')}
+              onClick={() => {
+                setSelected(new Set())
+                setLastSelected(null)
+              }}
+            >
+              <X />
+            </button>
+          </div>
+        ) : (
+          <small>{t('editor.characters', { count: rawPrompt.length })}</small>
+        )}
+      </div>
 
       <div
         ref={tagAreaRef}
@@ -742,6 +802,7 @@ export function TagEditor({
         onPointerMove={moveMarquee}
         onPointerUp={endMarquee}
         onPointerCancel={endMarquee}
+        onLostPointerCapture={endMarquee}
       >
         <DndContext
           sensors={sensors}
@@ -770,29 +831,28 @@ export function TagEditor({
                       selected.has(tag.id)
                     }
                     modelState={modelReferenceState(tag.text, models)}
-                    color={tagColors[tag.text]}
-                    libraryTranslation={tagTranslations[tag.text]}
+                    color={tagColors[unwrapWeight(tag.text)]}
+                    libraryTranslation={tagTranslations[unwrapWeight(tag.text)]}
                     settings={settings}
                     editing={editingId === tag.id}
-                    onEditingChange={(editing) =>
-                      setEditingId(editing ? tag.id : null)
-                    }
+                    onFinish={(value) => {
+                      setEditingId(null)
+                      if (value === undefined) return
+                      const text = value.trim()
+                      if (!text) removeIds(new Set([tag.id]))
+                      else if (text !== tag.text)
+                        updateTag(tag.id, { text, translation: undefined })
+                      onCommit()
+                    }}
                     shouldSuppressClick={() =>
                       Date.now() < suppressClicksUntil.current
                     }
-                    onSelect={(event) =>
-                      toggleSelected(
-                        tag.id,
-                        event.shiftKey,
-                        event.ctrlKey || event.metaKey
-                      )
-                    }
+                    onSelect={(range) => toggleSelected(tag.id, range)}
                     onGesture={(action, event) =>
                       runGesture(action, tag.id, event)
                     }
                     onUpdate={(updates) => updateTag(tag.id, updates)}
                     onAction={(action) => performTagAction(tag.id, action)}
-                    onCommit={onCommit}
                   />
                 ))
               ) : (
@@ -810,67 +870,108 @@ export function TagEditor({
         )}
       </div>
 
-      {contextMenu && (
-        <div
-          className="paio-context-menu"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-          role="menu"
-          onPointerDown={(event) => event.stopPropagation()}
+      {contextMenu &&
+        menuTag &&
+        createPortal(
+          <div
+            className="paio-context-menu"
+            role="menu"
+            tabIndex={-1}
+            ref={menuRef}
+            aria-label={t('editor.tagTools')}
+            onPointerDown={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') setContextMenu(null)
+              event.stopPropagation()
+            }}
+          >
+            <div className="paio-tools">
+              <button
+                title={t('editor.weightDown')}
+                aria-label={t('editor.weightDown')}
+                onClick={() => menuAction('weight-down')}
+              >
+                <Minus />
+              </button>
+              <button
+                title={t('editor.weightUp')}
+                aria-label={t('editor.weightUp')}
+                onClick={() => menuAction('weight-up')}
+              >
+                <Plus />
+              </button>
+              {(['()', '[]', '{}'] as const).map((pair) => (
+                <button
+                  key={pair}
+                  title={t('editor.wrap', { wrapper: pair })}
+                  onClick={() => menuAction(pair)}
+                >
+                  {pair}
+                </button>
+              ))}
+            </div>
+            <button
+              onClick={() => {
+                setEditingId(menuTag.id)
+                setContextMenu(null)
+              }}
+            >
+              <Pencil />
+              {t('common.edit')}
+            </button>
+            <button onClick={() => menuAction('toggle')}>
+              {menuTag.enabled ? <EyeOff /> : <Eye />}
+              {t(menuTag.enabled ? 'common.disable' : 'common.enable')}
+            </button>
+            <button disabled={busy} onClick={() => menuAction('translate')}>
+              <Languages />
+              {t('common.translate')}
+            </button>
+            <button onClick={() => menuAction('copy')}>
+              <ClipboardCopy />
+              {t('common.copy')}
+            </button>
+            <button onClick={() => menuAction('favorite')}>
+              <Heart />
+              {t('common.favorite')}
+            </button>
+            <button className="danger" onClick={() => menuAction('delete')}>
+              <Trash2 />
+              {t('common.delete')}
+            </button>
+          </div>,
+          window.document.getElementById('prompt-all-in-one-root') ??
+            window.document.body
+        )}
+      <div className="paio-add-row">
+        <textarea
+          rows={1}
+          value={newTag}
+          onChange={(event) => setNewTag(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return
+            if (event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault()
+              addTag()
+            }
+          }}
+          placeholder={t('editor.addPlaceholder')}
+        />
+        <button
+          className="paio-primary"
+          disabled={!newTag.trim()}
+          onClick={addTag}
         >
-          <button
-            type="button"
-            onClick={() => {
-              setEditingId(contextMenu.id)
-              setContextMenu(null)
-            }}
-          >
-            {t('common.edit')}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              performTagAction(contextMenu.id, 'toggle')
-              setContextMenu(null)
-            }}
-          >
-            {t('common.enableDisable')}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              performTagAction(contextMenu.id, 'translate')
-              setContextMenu(null)
-            }}
-          >
-            {t('common.translate')}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              performTagAction(contextMenu.id, 'favorite')
-              setContextMenu(null)
-            }}
-          >
-            {t('common.favorite')}
-          </button>
-          <button
-            type="button"
-            className="danger"
-            onClick={() => {
-              performTagAction(contextMenu.id, 'delete')
-              setContextMenu(null)
-            }}
-          >
-            {t('common.delete')}
-          </button>
-        </div>
-      )}
-
-      <footer className="paio-counts">
-        {t('editor.counts', {
-          tags: document.tags.length,
-          characters: rawPrompt.length
-        })}
+          <Plus />
+          {t('common.add')}
+        </button>
+      </div>
+      <footer>
+        {busy
+          ? t('common.working')
+          : rawExpanded
+            ? t('editor.rawHint')
+            : t(defaultGestures ? 'editor.hint' : 'editor.drag')}
       </footer>
     </section>
   )

@@ -12,18 +12,25 @@ const NODE_TYPES = new Set([
 ])
 
 let overlayRoot: Root | null = null
-let activeNode: PromptNode | null = null
+let panelReady = false
+let pendingNode: PromptNode | null = null
 
 function emitNode(
   name: 'paio:open-node' | 'paio:node-updated' | 'paio:node-removed',
-  node: PromptNode | null
+  node: PromptNode
 ) {
   window.dispatchEvent(new CustomEvent(name, { detail: node }))
 }
 
 function requestPanel(node: PromptNode) {
-  activeNode = node
-  emitNode('paio:open-node', node)
+  if (panelReady) emitNode('paio:open-node', node)
+  else pendingNode = node
+}
+
+function onPanelReady() {
+  panelReady = true
+  if (pendingNode) emitNode('paio:open-node', pendingNode)
+  pendingNode = null
 }
 
 app.registerExtension({
@@ -56,9 +63,10 @@ app.registerExtension({
       )
       if (promptWidget) {
         const originalCallback = promptWidget.callback
-        promptWidget.callback = (value) => {
-          originalCallback?.(value)
-          if (activeNode?.id === node.id) emitNode('paio:node-updated', node)
+        promptWidget.callback = function (value, ...args) {
+          const result = originalCallback?.call(this, value, ...args)
+          emitNode('paio:node-updated', node)
+          return result
         }
       }
       return result
@@ -66,16 +74,14 @@ app.registerExtension({
 
     const originalRemoved = nodeType.prototype.onRemoved
     nodeType.prototype.onRemoved = function (...args: unknown[]) {
-      if (activeNode?.id === this.id) {
-        const removed = activeNode
-        activeNode = null
-        emitNode('paio:node-removed', removed)
-      }
+      if (pendingNode === this) pendingNode = null
+      emitNode('paio:node-removed', this)
       return originalRemoved?.apply(this, args)
     }
   },
 
   async setup() {
+    panelReady = false
     overlayRoot?.unmount()
     document.getElementById('prompt-all-in-one-root')?.remove()
 
@@ -86,7 +92,7 @@ app.registerExtension({
     overlayRoot.render(
       <React.StrictMode>
         <Suspense fallback={null}>
-          <App />
+          <App onReady={onPanelReady} />
         </Suspense>
       </React.StrictMode>
     )

@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import threading
 from importlib import import_module
-from typing import Any, cast
-from urllib.parse import urlparse
+from types import ModuleType
 
 from .provider_support import get_provider
 
 PROVIDER_CLASSES: dict[str, tuple[str, str]] = {
     "google": ("google_tanslator", "GoogleTranslator"),
     "microsoft": ("microsoft_translator", "MicrosoftTranslator"),
-    "openai": ("openai_translator", "OpenaiTranslator"),
     "deepl": ("deepl_translator", "DeeplTranslator"),
     "baidu": ("baidu_translator", "BaiduTranslator"),
     "yandex": ("yandex_translator", "YandexTranslator"),
@@ -30,17 +30,37 @@ class ServiceError(RuntimeError):
     pass
 
 
+_import_lock = threading.Lock()
+
+
+def _load_translators() -> ModuleType:
+    # Suppress the library's IP geolocation on import without changing other extensions' settings.
+    with _import_lock:
+        key = "translators_default_region"
+        temporary = key not in os.environ
+        if temporary:
+            os.environ[key] = "EN"
+        try:
+            return import_module("translators")
+        finally:
+            if temporary:
+                os.environ.pop(key, None)
+
+
 def _translate_sync(texts: list[str], provider: str, from_lang: str, to_lang: str, credentials: dict[str, str]) -> list[str]:
     provider_item = get_provider(provider)
     if provider_item is None:
         raise ServiceError("Unknown translation provider")
     if provider_item.get("type") == "translators":
         try:
-            import translators as ts
+            ts = _load_translators()
         except ImportError as exc:
             raise ServiceError("The translators dependency is not installed") from exc
         try:
             translator = provider_item.get("translator")
+            options = {}
+            if translator == "bing":
+                options["if_use_cn_host"] = credentials.get("region", "CN") == "CN"
             source = provider_item.get("support", {}).get(from_lang, from_lang)
             target = provider_item.get("support", {}).get(to_lang, to_lang)
             results: list[str] = []
@@ -51,6 +71,7 @@ def _translate_sync(texts: list[str], provider: str, from_lang: str, to_lang: st
                     from_language=source,
                     to_language=target,
                     timeout=30,
+                    **options,
                 )
                 results.append(str(result))
             return results
@@ -73,6 +94,9 @@ def _translate_sync(texts: list[str], provider: str, from_lang: str, to_lang: st
         raise
     except Exception as exc:
         message = str(exc).strip() or exc.__class__.__name__
+        for key, value in credentials.items():
+            if value and key != "region":
+                message = message.replace(value, "***")
         raise ServiceError(message[:500]) from exc
 
 
@@ -85,50 +109,3 @@ async def translate_texts(texts: list[str], provider: str, from_lang: str, to_la
         asyncio.to_thread(_translate_sync, texts, provider, from_lang, to_lang, credentials),
         timeout=90,
     )
-
-
-def _validate_api_base(value: str) -> str:
-    parsed = urlparse(value)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username or parsed.password:
-        raise ServiceError("API base must be an HTTP(S) URL without embedded credentials")
-    return value.rstrip("/")
-
-
-def _generate_sync(messages: list[dict[str, str]], credentials: dict[str, str]) -> str:
-    api_key = credentials.get("api_key", "").strip()
-    if not api_key:
-        raise ServiceError("API key is required")
-    api_base = _validate_api_base(credentials.get("api_base", "https://api.openai.com/v1"))
-    model = credentials.get("model", "gpt-4o-mini").strip() or "gpt-4o-mini"
-    try:
-        from openai import OpenAI
-    except ImportError as exc:
-        raise ServiceError("The openai dependency is not installed") from exc
-    try:
-        client = OpenAI(base_url=api_base, api_key=api_key, timeout=60)
-        completion = client.chat.completions.create(model=model, messages=cast(Any, messages))
-        if not completion.choices or not completion.choices[0].message.content:
-            raise ServiceError("The AI service returned no content")
-        return completion.choices[0].message.content
-    except ServiceError:
-        raise
-    except Exception as exc:
-        message = str(exc).replace(api_key, "***")
-        raise ServiceError(message[:500]) from exc
-
-
-async def generate_prompt(messages: list[dict[str, str]], credentials: dict[str, str]) -> str:
-    if not messages or len(messages) > 20:
-        raise ServiceError("Messages must contain between 1 and 20 items")
-    clean_messages: list[dict[str, str]] = []
-    total_length = 0
-    for item in messages:
-        role = item.get("role")
-        content = item.get("content")
-        if role not in {"system", "user", "assistant"} or not isinstance(content, str):
-            raise ServiceError("Invalid AI message")
-        total_length += len(content)
-        clean_messages.append({"role": role, "content": content})
-    if total_length > 50_000:
-        raise ServiceError("AI request is too large")
-    return await asyncio.wait_for(asyncio.to_thread(_generate_sync, clean_messages, credentials), timeout=90)
