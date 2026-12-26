@@ -52,6 +52,34 @@ npm run build
 - 源语言为中文、目标语言为英文时，开启自动翻译后，用添加框输入英文会优先显示词库释义，词库外的英文会自动补充中文释义。节点仍输出英文。关闭自动翻译后也可手动单个或批量翻译。
 - 旧工作流若使用了已移除的翻译服务，请在设置中重新选择。旧版导入入口和 AI 生成功能已移除。
 
+### 自定义词库
+
+把原版 `group_tags/` 中的自定义文件直接复制到下面的目录，与 `zh_CN.yaml` 和 `default.yaml` 放在一起。三个文件均可选，使用 UTF-8 编码。
+
+```text
+ComfyUI/custom_nodes/comfyui_prompt_all_in_one/prompt_all_in_one/data/
+```
+
+词库按以下顺序加载，分类保持文件中的顺序。
+
+1. `prepend.yaml` 的分类排在最前面。
+2. `custom.yaml` 包含有效分类时替换内置词库。文件不存在、为空或只有注释时，中文界面使用 `zh_CN.yaml`，英文界面使用 `default.yaml`。
+3. `append.yaml` 的分类排在最后面。
+
+如果只想把常用词放到最前面，创建一个 `prepend.yaml` 即可。
+
+```yaml
+- name: 我的常用词
+  groups:
+    - name: 光线
+      color: "#78c6ab"
+      tags:
+        soft light: 柔光
+        rim light: 轮廓光
+```
+
+保存后刷新 ComfyUI 页面即可生效。格式错误的文件会被跳过，具体文件名见 ComfyUI 控制台。三个文件由同一安装下的所有用户共享，更新或重装插件前请单独备份。
+
 ### LoRA 与模型检测
 
 悬浮编辑器只检测 `<lora:name:weight>`、`embedding:name` 和 `checkpoint:name` 引用是否存在。ComfyUI 不会像 A1111 一样解析 `<lora:...>` 并自动加载模型；必须在工作流中使用 LoRA Loader 等对应节点。

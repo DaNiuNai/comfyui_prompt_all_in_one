@@ -3,6 +3,11 @@ __pycache__/
 *.py[cod]
 *$py.class
 
+# Personal prompt libraries
+/prompt_all_in_one/data/prepend.yaml
+/prompt_all_in_one/data/custom.yaml
+/prompt_all_in_one/data/append.yaml
+
 # OSX useful to ignore
 *.DS_Store
 .AppleDouble
