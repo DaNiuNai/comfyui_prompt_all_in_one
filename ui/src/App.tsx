@@ -26,6 +26,7 @@ import {
   PromptDocument,
   PromptNode,
   PromptRecord,
+  PromptTag,
   Settings,
   SettingsUpdate
 } from './types'
@@ -34,6 +35,7 @@ import { isGroupTagGroup } from './utils/groupTags'
 import i18n from './utils/i18n'
 import { PanelState, loadPanelState, savePanelState } from './utils/panelState'
 import {
+  containsChineseText,
   createTag,
   documentFromPrompt,
   filterTagsPreservingLineBreaks,
@@ -41,6 +43,7 @@ import {
   replaceTranslatedTags,
   serializeDocument,
   serializeSelection,
+  shouldTranslateToChinese,
   unwrapWeight
 } from './utils/prompt'
 
@@ -251,7 +254,7 @@ function App({ onReady }: { onReady?: () => void }) {
   }, [close, finishEditing, patchPanel, showDocument, onReady])
 
   const updateDocument = useCallback(
-    (next: PromptDocument) => {
+    (next: PromptDocument, writePrompt = true) => {
       const settings = settingsRef.current
       if (!node || node !== nodeRef.current || !settings) return
       const graph = app.graph as typeof app.graph & {
@@ -262,7 +265,8 @@ function App({ onReady }: { onReady?: () => void }) {
       showDocument(next)
       node.properties = { ...node.properties, promptAllInOneDocument: next }
       const widget = node.widgets?.find((item) => item.name === 'prompt')
-      if (widget) widget.value = serializeDocument(next, settings)
+      if (widget && writePrompt)
+        widget.value = serializeDocument(next, settings)
       node.setDirtyCanvas?.(true, true)
       graph.afterChange?.()
     },
@@ -282,30 +286,49 @@ function App({ onReady }: { onReady?: () => void }) {
     const wanted = new Set(ids)
     const tags = documentRef.current.tags.filter((tag) => wanted.has(tag.id))
     if (!tags.length) return
+    const { settings } = data
+    const { source_language: source, target_language: target } = settings
+    const forward: PromptTag[] = []
+    const reverse: PromptTag[] = []
+    for (const tag of tags) {
+      if (shouldTranslateToChinese(tag.text, settings)) {
+        if (
+          containsChineseText(tag.translation ?? '') ||
+          library.translations[unwrapWeight(tag.text)]
+        )
+          continue
+        reverse.push({ ...tag, text: unwrapWeight(tag.text) })
+      } else forward.push(tag)
+    }
+    if (!forward.length && !reverse.length) return
     const token = Symbol()
     const requests = translationRequests.current
     for (const tag of tags) requests.set(tag.id, token)
-    const { settings } = data
     setTranslating(true)
     try {
       const translated = new Map<string, string>()
-      for (let i = 0; i < tags.length; i += 100) {
-        const batch = tags.slice(i, i + 100)
-        const response = await promptApi.translate(
-          batch.map((tag) => tag.text),
-          settings.translate_provider,
-          settings.source_language,
-          settings.target_language
-        )
-        if (nodeRef.current !== node) return
-        if (
-          response.texts.length !== batch.length ||
-          response.texts.some((text) => !text.trim())
-        )
-          throw new Error(t('messages.invalidTranslation'))
-        batch.forEach((tag, index) =>
-          translated.set(tag.id, response.texts[index])
-        )
+      for (const [group, from, to] of [
+        [forward, source, target],
+        [reverse, target, source]
+      ] as const) {
+        for (let i = 0; i < group.length; i += 100) {
+          const batch = group.slice(i, i + 100)
+          const response = await promptApi.translate(
+            batch.map((tag) => tag.text),
+            settings.translate_provider,
+            from,
+            to
+          )
+          if (nodeRef.current !== node) return
+          if (
+            response.texts.length !== batch.length ||
+            response.texts.some((text) => !text.trim())
+          )
+            throw new Error(t('messages.invalidTranslation'))
+          batch.forEach((tag, index) =>
+            translated.set(tag.id, response.texts[index])
+          )
+        }
       }
       const current = documentRef.current
       const values = new Map(current.tags.map((tag) => [tag.id, tag.text]))
@@ -318,8 +341,10 @@ function App({ onReady }: { onReady?: () => void }) {
         replaceTranslatedTags(
           current,
           translated,
-          settings.preserve_translation_case
-        )
+          settings.preserve_translation_case,
+          new Set(reverse.map((tag) => tag.id))
+        ),
+        forward.some((tag) => translated.has(tag.id))
       )
       notify('success', t('messages.translated'))
     } catch (reason) {

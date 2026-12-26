@@ -185,10 +185,10 @@ describe('TagEditor', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  it('automatically translates only newly added Chinese tags', () => {
+  it('uses library translations for known English tags in mixed additions', () => {
     const onChange = jest.fn()
     const onTranslate = jest.fn().mockResolvedValue(undefined)
-    renderEditor({ onChange, onTranslate })
+    renderEditor({ onChange, onTranslate, tagTranslations: { suit: '西装' } })
 
     fireEvent.change(screen.getByPlaceholderText('editor.addPlaceholder'), {
       target: { value: '女孩, suit, 男孩' }
@@ -205,6 +205,17 @@ describe('TagEditor', () => {
     ])
   })
 
+  it('does not automatically translate numbers or model references', () => {
+    const { props } = renderEditor()
+    fireEvent.change(screen.getByPlaceholderText('editor.addPlaceholder'), {
+      target: {
+        value: '123, <lora:style:1>, embedding:sample, checkpoint:base'
+      }
+    })
+    fireEvent.click(screen.getByRole('button', { name: /common.add/ }))
+    expect(props.onTranslate).not.toHaveBeenCalled()
+  })
+
   it('does not translate newly added tags when auto translation is disabled', () => {
     const onTranslate = jest.fn().mockResolvedValue(undefined)
     renderEditor({
@@ -213,7 +224,7 @@ describe('TagEditor', () => {
     })
 
     fireEvent.change(screen.getByPlaceholderText('editor.addPlaceholder'), {
-      target: { value: '女孩' }
+      target: { value: '女孩, Sunlit Courtyard' }
     })
     fireEvent.click(screen.getByRole('button', { name: /common.add/ }))
 

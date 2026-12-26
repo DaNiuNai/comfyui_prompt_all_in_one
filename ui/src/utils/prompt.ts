@@ -16,6 +16,18 @@ export function containsChineseText(text: string): boolean {
   return CHINESE_CHARACTER_PATTERN.test(text)
 }
 
+export function shouldTranslateToChinese(
+  text: string,
+  settings: Settings
+): boolean {
+  return (
+    settings.source_language.startsWith('zh_') &&
+    settings.target_language.startsWith('en_') &&
+    !containsChineseText(text) &&
+    /[a-z]/i.test(text)
+  )
+}
+
 interface PromptPart {
   text: string
   lineBreakBefore: boolean
@@ -124,6 +136,8 @@ export function isPromptDocument(value: unknown): value is PromptDocument {
       typeof tag.text !== 'string' ||
       typeof tag.enabled !== 'boolean' ||
       (tag.translation !== undefined && typeof tag.translation !== 'string') ||
+      (tag.localTranslation !== undefined &&
+        typeof tag.localTranslation !== 'string') ||
       (tag.lineBreakBefore !== undefined &&
         typeof tag.lineBreakBefore !== 'boolean')
     )
@@ -183,13 +197,23 @@ export function serializeSelection(
 export function replaceTranslatedTags(
   document: PromptDocument,
   translations: ReadonlyMap<string, string>,
-  preserveCase = false
+  preserveCase = false,
+  localOnly: ReadonlySet<string> = new Set()
 ): PromptDocument {
   return {
     version: 1,
     tags: document.tags.map((tag) => {
       const translated = translations.get(tag.id)
       if (translated === undefined || !translated.trim()) return tag
+      if (localOnly.has(tag.id)) {
+        const localTranslation = translated.trim()
+        if (
+          localTranslation === tag.text ||
+          localTranslation === tag.localTranslation
+        )
+          return tag
+        return { ...tag, localTranslation, translation: undefined }
+      }
       const translatedText = preserveCase
         ? translated.trim()
         : translated.trim().toLowerCase()
@@ -197,6 +221,7 @@ export function replaceTranslatedTags(
       return {
         ...tag,
         text: translatedText,
+        localTranslation: undefined,
         translation: tag.translation ?? tag.text
       }
     })
@@ -228,6 +253,7 @@ export function reconcilePromptDocument(
     matched = true
     tag.id = old.id
     if (old.translation) tag.translation = old.translation
+    if (old.localTranslation) tag.localTranslation = old.localTranslation
   }
   if (matched || preserveHidden) {
     const blacklist = blacklistFor(settings)

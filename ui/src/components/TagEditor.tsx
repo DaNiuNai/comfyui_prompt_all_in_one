@@ -53,6 +53,7 @@ import {
   reconcilePromptDocument,
   serializeDocument,
   serializeSelection,
+  shouldTranslateToChinese,
   unwrapWeight,
   wrapTag
 } from '../utils/prompt'
@@ -450,7 +451,14 @@ export function TagEditor({
     setNewTag('')
     if (settings.auto_translate_on_add) {
       const ids = additions
-        .filter((tag) => containsChineseText(tag.text))
+        .filter(({ text }) => {
+          if (modelReferenceState(text, models)) return false
+          return (
+            containsChineseText(text) ||
+            (shouldTranslateToChinese(text, settings) &&
+              !tagTranslations[unwrapWeight(text)])
+          )
+        })
         .map((tag) => tag.id)
       if (ids.length) void onTranslate(ids)
     }
@@ -832,7 +840,10 @@ export function TagEditor({
                     }
                     modelState={modelReferenceState(tag.text, models)}
                     color={tagColors[unwrapWeight(tag.text)]}
-                    libraryTranslation={tagTranslations[unwrapWeight(tag.text)]}
+                    libraryTranslation={
+                      tag.localTranslation ??
+                      tagTranslations[unwrapWeight(tag.text)]
+                    }
                     settings={settings}
                     editing={editingId === tag.id}
                     onFinish={(value) => {
@@ -841,7 +852,11 @@ export function TagEditor({
                       const text = value.trim()
                       if (!text) removeIds(new Set([tag.id]))
                       else if (text !== tag.text)
-                        updateTag(tag.id, { text, translation: undefined })
+                        updateTag(tag.id, {
+                          text,
+                          translation: undefined,
+                          localTranslation: undefined
+                        })
                       onCommit()
                     }}
                     shouldSuppressClick={() =>

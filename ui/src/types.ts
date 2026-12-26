@@ -14,6 +14,7 @@ export interface PromptTag {
   id: string
   text: string
   translation?: string
+  localTranslation?: string
   enabled: boolean
   lineBreakBefore?: boolean
 }

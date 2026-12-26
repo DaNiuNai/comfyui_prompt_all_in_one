@@ -143,6 +143,145 @@ it('opens the live widget value and re-reads it after closing', async () => {
   await waitFor(() => expect(api.addRecord).toHaveBeenCalledTimes(1))
 })
 
+it('automatically shows a Chinese gloss when adding an English tag with Enter', async () => {
+  const node = makeNode('existing')
+  api.translate.mockResolvedValue({ texts: ['阳光下的庭院'] })
+  const input = await open(node)
+  fireEvent.change(input, { target: { value: 'Sunlit Courtyard' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(api.translate).toHaveBeenCalledWith(
+    ['Sunlit Courtyard'],
+    'myMemory_free',
+    'en_US',
+    'zh_CN'
+  )
+  expect(await screen.findByText('阳光下的庭院')).toHaveClass(
+    'paio-library-translation'
+  )
+  expect(node.widgets[0].value).toBe('existing, Sunlit Courtyard')
+})
+
+it('automatically translates mixed additions and skips weighted library matches', async () => {
+  const node = makeNode('')
+  api.translate.mockImplementation(async (_texts, _provider, from) => ({
+    texts: from === 'zh_CN' ? ['White Clouds'] : ['静谧的果园']
+  }))
+  const input = await open(node)
+  fireEvent.change(input, {
+    target: { value: '(dress:1.2), 白云\n(Quiet Orchard:1.3)' }
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'common.add' }))
+  expect(await screen.findByText('静谧的果园')).toBeVisible()
+  expect(screen.getByText('白云')).toHaveClass('paio-translation')
+  expect(api.translate).toHaveBeenCalledTimes(2)
+  expect(api.translate).toHaveBeenCalledWith(
+    ['白云'],
+    'myMemory_free',
+    'zh_CN',
+    'en_US'
+  )
+  expect(api.translate).toHaveBeenCalledWith(
+    ['Quiet Orchard'],
+    'myMemory_free',
+    'en_US',
+    'zh_CN'
+  )
+  expect(node.widgets[0].value).toBe(
+    '(dress:1.2), white clouds\n(Quiet Orchard:1.3)'
+  )
+})
+
+it('translates an English tag outside the library back to the configured Chinese language', async () => {
+  const node = makeNode('Sunlit Courtyard')
+  api.translate.mockResolvedValue({ texts: ['阳光下的庭院'] })
+  await open(node)
+  fireEvent.click(screen.getByLabelText('common.more'))
+  fireEvent.click(
+    within(screen.getByRole('menu')).getByText('common.translate')
+  )
+  expect(await screen.findByText('阳光下的庭院')).toHaveClass(
+    'paio-library-translation'
+  )
+  expect(screen.getByText('Sunlit Courtyard')).toBeVisible()
+  expect(node.widgets[0].value).toBe('Sunlit Courtyard')
+  expect(api.translate).toHaveBeenCalledWith(
+    ['Sunlit Courtyard'],
+    'myMemory_free',
+    'en_US',
+    'zh_CN'
+  )
+  emit(node)
+  emit(node)
+  expect(screen.getByText('阳光下的庭院')).toBeVisible()
+  fireEvent.doubleClick(screen.getByText('Sunlit Courtyard'))
+  const input = screen.getByDisplayValue('Sunlit Courtyard')
+  fireEvent.change(input, { target: { value: 'Moonlit Courtyard' } })
+  fireEvent.blur(input)
+  expect(screen.queryByText('阳光下的庭院')).not.toBeInTheDocument()
+  await waitFor(() => expect(api.addRecord).toHaveBeenCalledTimes(2))
+})
+
+it('keeps the exact English widget text and uses the configured regional language codes', async () => {
+  api.bootstrap.mockResolvedValue({
+    ...bootstrap,
+    settings: {
+      ...bootstrap.settings,
+      source_language: 'zh_TW',
+      target_language: 'en_GB'
+    }
+  })
+  const node = makeNode('(Garden Path:1.25),dress')
+  api.translate.mockResolvedValue({ texts: ['花園小徑'] })
+  await open(node)
+  fireEvent.click(screen.getByText('common.selectAll'))
+  fireEvent.click(
+    within(screen.getByLabelText('editor.batchTools')).getByLabelText(
+      'common.translate'
+    )
+  )
+  expect(await screen.findByText('花園小徑')).toBeVisible()
+  expect(api.translate).toHaveBeenCalledTimes(1)
+  expect(api.translate).toHaveBeenCalledWith(
+    ['Garden Path'],
+    'myMemory_free',
+    'en_GB',
+    'zh_TW'
+  )
+  expect(node.widgets[0].value).toBe('(Garden Path:1.25),dress')
+  expect(screen.getByText('(Garden Path:1.25)')).toBeVisible()
+  expect(screen.getAllByText('裙子')).toHaveLength(2)
+})
+
+it('translates mixed selections in both directions while keeping English as the prompt', async () => {
+  const node = makeNode('Glass Tower, 白云, Wet Pavement')
+  api.translate.mockImplementation(async (_texts, _provider, from) => ({
+    texts: from === 'en_US' ? ['玻璃塔', '湿润的路面'] : ['White Clouds']
+  }))
+  await open(node)
+  fireEvent.click(screen.getByText('common.selectAll'))
+  fireEvent.click(
+    within(screen.getByLabelText('editor.batchTools')).getByLabelText(
+      'common.translate'
+    )
+  )
+  expect(await screen.findByText('玻璃塔')).toBeVisible()
+  expect(screen.getByText('湿润的路面')).toBeVisible()
+  expect(screen.getByRole('button', { name: '白云' })).toBeVisible()
+  expect(node.widgets[0].value).toBe('Glass Tower, white clouds, Wet Pavement')
+  expect(api.translate).toHaveBeenCalledWith(
+    ['白云'],
+    'myMemory_free',
+    'zh_CN',
+    'en_US'
+  )
+  expect(api.translate).toHaveBeenCalledWith(
+    ['Glass Tower', 'Wet Pavement'],
+    'myMemory_free',
+    'en_US',
+    'zh_CN'
+  )
+})
+
 it('isolates nodes with the same id and discards an older translation', async () => {
   const first = makeNode('positive')
   const second = makeNode('negative', 'Negative')
@@ -225,10 +364,10 @@ it('keeps drafts in the original node when switching and commits history once', 
 
 it('splits large selections at the server batch limit and keeps the order', async () => {
   const node = makeNode(
-    Array.from({ length: 101 }, (_, i) => 'word' + i).join(', ')
+    Array.from({ length: 101 }, (_, i) => '词' + i).join(', ')
   )
   api.translate.mockImplementation(async (texts) => ({
-    texts: texts.map((text) => 'new' + text)
+    texts: texts.map((text) => text.replace('词', 'newword'))
   }))
   await open(node)
   fireEvent.click(screen.getByText('common.selectAll'))
