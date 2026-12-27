@@ -9,7 +9,7 @@
   <a href="#自定义词库">自定义词库</a>
 </p>
 
-![提示词全能编辑器，左侧编辑海边日落的提示词，右侧从环境词库选词](docs/images/editor.png)
+![提示词全能编辑器，左侧编辑海边日落的提示词，右侧从环境词库选词](docs/images/editor.webp)
 
 图中选中的 `ocean` 和 `waves` 可以一起拖动。右键禁用 `seashell` 后，标签仍然可见，输出文本会跳过它。
 
@@ -39,7 +39,7 @@ npm run build
 2. 把 `STRING` 输出接到 **CLIP 文本编码** 的 `text` 输入。下图仅展示提示词相关连线。
 3. 点击节点上的 **打开提示词编辑器**。要切换编辑目标，点击另一个节点的同名按钮。
 
-![上方正向和下方负向提示词分别经过 CLIP 文本编码，接入 K 采样器的正面条件和负面条件](docs/images/wiring.png)
+![上方正向和下方负向提示词分别经过 CLIP 文本编码，接入 K 采样器的正面条件和负面条件](docs/images/wiring.webp)
 
 ## 标签操作
 
@@ -87,7 +87,7 @@ npm run build
         tidal pool: 潮池
 ```
 
-![自定义词库示例，点击灯塔即可插入 lighthouse](docs/images/library.png)
+![自定义词库示例，点击灯塔即可插入 lighthouse](docs/images/library.webp)
 
 自定义词库对同一实例的所有用户可见。更新或重装前请单独备份。
 
